@@ -16,12 +16,14 @@ import {
   AlertCircle,
   CheckCircle2,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { type SavedRecord } from './types';
 import { healRecordOdometroQuincena } from '@/lib/odometro-calibracion-quincena';
+import { recalculateTotalsForSobrante } from '@/lib/canonical-record-payload';
 
 interface RecordDetailProps {
   record: SavedRecord;
@@ -37,6 +39,13 @@ export function RecordDetail({ record, onBack, isAdmin, isSocio, onRecordUpdated
   const [newDate, setNewDate] = useState(record.date);
   const [savingDate, setSavingDate] = useState(false);
   const [liveRecord, setLiveRecord] = useState<SavedRecord>(() => healRecordOdometroQuincena(record).record);
+
+  // Estados para edición de Sobrante / Faltante (exclusivo Socio / Admin)
+  const [editingSobrante, setEditingSobrante] = useState(false);
+  const [sobranteSign, setSobranteSign] = useState<'faltante' | 'sobrante'>('sobrante');
+  const [sobranteAmount, setSobranteAmount] = useState('');
+  const [savingSobrante, setSavingSobrante] = useState(false);
+  const [sobranteMsg, setSobranteMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Estados para descarga, visor y reemplazo de foto
   const [showZoomModal, setShowZoomModal] = useState(false);
@@ -84,6 +93,106 @@ export function RecordDetail({ record, onBack, isAdmin, isSocio, onRecordUpdated
   const handleCancelDate = () => {
     setNewDate(rec.date);
     setEditingDate(false);
+  };
+
+  const parsedSobranteAbs = (() => {
+    const cleaned = sobranteAmount.replace(/,/g, '.').trim();
+    if (!cleaned) return NaN;
+    const n = Number(cleaned);
+    return Number.isFinite(n) && n >= 0 ? n : NaN;
+  })();
+
+  const previewSobranteValue = Number.isFinite(parsedSobranteAbs)
+    ? parsedSobranteAbs === 0
+      ? 0
+      : sobranteSign === 'faltante'
+      ? -parsedSobranteAbs
+      : parsedSobranteAbs
+    : rec.sobrante;
+
+  const tripsEfectivoRealTotal =
+    rec.trips && rec.trips.length > 0
+      ? rec.trips.reduce((s, t) => s + (Number(t.efectivoReal) || 0), 0)
+      : null;
+
+  const sobrantePreview = recalculateTotalsForSobrante({
+    newSobrante: previewSobranteValue,
+    currentSobrante: Number(rec.sobrante) || 0,
+    currentProduction: Number(rec.production) || 0,
+    currentEntregaAyudante: Number(rec.entregaAyudante) || 0,
+    cajaComun: Number(rec.cajaComun) || 0,
+    totalGastos: Number(rec.totalGastos) || 0,
+    tickets: Number(rec.tickets) || 0,
+    tripsEfectivoReal: tripsEfectivoRealTotal,
+  });
+
+  const handleOpenSobranteEditor = () => {
+    const current = Number(rec.sobrante) || 0;
+    setSobranteSign(current < 0 ? 'faltante' : 'sobrante');
+    setSobranteAmount(Math.abs(current).toFixed(2));
+    setSobranteMsg(null);
+    setEditingSobrante(true);
+  };
+
+  const handleCancelSobrante = () => {
+    setEditingSobrante(false);
+    setSobranteMsg(null);
+  };
+
+  const handleSaveSobrante = async () => {
+    if (!Number.isFinite(parsedSobranteAbs)) {
+      setSobranteMsg({ type: 'error', text: 'Ingresa un monto válido (usa 0 para dejarlo en $0.00)' });
+      return;
+    }
+
+    setSavingSobrante(true);
+    setSobranteMsg(null);
+    try {
+      const discoMatch =
+        String(rec.conductor || '').match(/BUS-(d{2})/i) ||
+        String(rec.vtCode || '').match(/(d{2})/);
+      const disco = discoMatch ? discoMatch[1] : '01';
+
+      const res = await fetch('/api/records', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: rec.id,
+          date: rec.date,
+          conductor: rec.conductor,
+          numeroDisco: disco,
+          sobrante: previewSobranteValue,
+          recalculateFromSobrante: true,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || errData.message || `Error del servidor (${res.status})`);
+      }
+
+      const updated = await res.json();
+      const merged = { ...rec, ...updated };
+      setLiveRecord(merged);
+      onRecordUpdated?.(merged);
+
+      try {
+        const localKey = `rg_record_${rec.date}_${disco}`;
+        const existingLocal = localStorage.getItem(localKey);
+        if (existingLocal) {
+          localStorage.setItem(localKey, JSON.stringify(merged));
+        }
+      } catch {}
+
+      setEditingSobrante(false);
+      setSobranteMsg({ type: 'success', text: '✓ Sobrante / Faltante actualizado y totales recalculados' });
+      setTimeout(() => setSobranteMsg(null), 4000);
+    } catch (err: any) {
+      console.error('Error guardando sobrante:', err);
+      setSobranteMsg({ type: 'error', text: err.message || 'Error al guardar el sobrante/faltante' });
+    } finally {
+      setSavingSobrante(false);
+    }
   };
 
   // Procesamiento y compresión en cliente (HTML5 Canvas: max 960px, JPEG 72% para peso < 100 KB)
@@ -386,14 +495,16 @@ export function RecordDetail({ record, onBack, isAdmin, isSocio, onRecordUpdated
           const diffTrips = trips.reduce((s, t) => s + (t.efectivoReal - t.income), 0);
           const netDiff = parseFloat((diffTrips + (rec.sobrante || 0)).toFixed(2));
 
-          if (Math.abs(netDiff) < 0.01 && vueltasFaltante.length === 0 && vueltasSobrante.length === 0) {
+          if (Math.abs(netDiff) < 0.01) {
             return (
               <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 shadow-2xs">
                 <p className="text-sm font-extrabold text-emerald-900">
                   🟢 Caja de Ruta Cuadrada al 100%
                 </p>
                 <p className="text-xs text-emerald-700 mt-0.5">
-                  $0.00 de diferencia en todas las vueltas registradas de la jornada.
+                  {vueltasFaltante.length === 0 && vueltasSobrante.length === 0
+                    ? '$0.00 de diferencia en todas las vueltas registradas de la jornada.'
+                    : `Jornada cuadrada tras ajuste de cierre (${rec.sobrante >= 0 ? '+' : '-'}$${Math.abs(rec.sobrante || 0).toFixed(2)}).`}
                 </p>
               </div>
             );
@@ -570,17 +681,127 @@ export function RecordDetail({ record, onBack, isAdmin, isSocio, onRecordUpdated
               <span className="font-bold text-lg">S/ {rec.production.toFixed(2)}</span>
             </div>
             <p className="text-[10px] text-white/30">Efectivo contado + Sobrante/Faltante</p>
-            {rec.sobrante !== 0 && (
-              <div className="flex justify-between text-sm">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm">
                 <span className="text-white/60">Sobrante / Faltante</span>
-                <span
-                  className={`font-semibold ${rec.sobrante > 0 ? 'text-[#4ADE80]' : 'text-amber-400'}`}
-                >
-                  ${rec.sobrante > 0 ? '+' : ''}
-                  {rec.sobrante.toFixed(2)}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`font-semibold ${
+                      rec.sobrante > 0
+                        ? 'text-[#4ADE80]'
+                        : rec.sobrante < 0
+                        ? 'text-amber-400'
+                        : 'text-white/70'
+                    }`}
+                  >
+                    {rec.sobrante > 0 ? '+$' : rec.sobrante < 0 ? '-$' : '$'}
+                    {Math.abs(rec.sobrante || 0).toFixed(2)}
+                  </span>
+                  {showSocioAudit && !editingSobrante && (
+                    <button
+                      type="button"
+                      onClick={handleOpenSobranteEditor}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-amber-300 transition-colors cursor-pointer"
+                      title="Editar Sobrante / Faltante"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Editar
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
+
+              {showSocioAudit && editingSobrante && (
+                <div className="rounded-xl bg-white/10 border border-white/15 p-3 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSobranteSign('faltante')}
+                      className={`py-1.5 px-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                        sobranteSign === 'faltante'
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-black/20 border-white/10 text-white/60 hover:text-white'
+                      }`}
+                    >
+                      Faltante (-)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSobranteSign('sobrante')}
+                      className={`py-1.5 px-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                        sobranteSign === 'sobrante'
+                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                          : 'bg-black/20 border-white/10 text-white/60 hover:text-white'
+                      }`}
+                    >
+                      Sobrante (+)
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className={`text-sm font-bold ${sobranteSign === 'faltante' ? 'text-amber-300' : 'text-emerald-300'}`}>
+                      {sobranteSign === 'faltante' ? '-$' : '+$'}
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      inputMode="decimal"
+                      value={sobranteAmount}
+                      onChange={(e) => setSobranteAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="flex-1 bg-black/30 border border-white/20 rounded-lg px-2.5 py-1.5 text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+
+                  {Number.isFinite(parsedSobranteAbs) && (
+                    <div className="rounded-lg bg-black/25 px-2.5 py-2 text-[11px] space-y-1 border border-white/10">
+                      <div className="flex justify-between text-white/75">
+                        <span>Nueva Producción:</span>
+                        <span className="font-bold text-white">S/ {sobrantePreview.production.toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between text-white/75">
+                        <span>Nueva Entrega Ayudante:</span>
+                        <span className={`font-bold ${sobrantePreview.entregaAyudante >= 0 ? 'text-[#4ADE80]' : 'text-red-400'}`}>
+                          S/ {sobrantePreview.entregaAyudante.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {sobranteMsg?.type === 'error' && (
+                    <p className="text-[11px] text-rose-300 font-semibold">{sobranteMsg.text}</p>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={handleCancelSobrante}
+                      disabled={savingSobrante}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" /> Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveSobrante}
+                      disabled={savingSobrante}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#4ADE80] hover:bg-emerald-400 text-slate-950 cursor-pointer flex items-center gap-1 disabled:opacity-60"
+                    >
+                      {savingSobrante ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      Guardar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {sobranteMsg?.type === 'success' && !editingSobrante && (
+                <div className="rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#4ADE80]" />
+                  <span>{sobranteMsg.text}</span>
+                </div>
+              )}
+            </div>
             <div className="flex justify-between text-sm">
               <span className="text-white/60">Caja Comun</span>
               <span className="font-semibold">S/ {rec.cajaComun.toFixed(2)}</span>

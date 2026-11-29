@@ -4,6 +4,7 @@ import {
   DAILY_RECORD_LIST_SELECT,
   formatCanonicalConductor,
   resolveCanonicalOdometro,
+  recalculateTotalsForSobrante,
 } from '@/lib/canonical-record-payload';
 import {
   matchVentasForTrip,
@@ -599,10 +600,80 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
-    const { id, date, km, kmInicial, kmFinal, conductor, ayudanteNombre, vtCode, sobrante, production, entregaAyudante, cajaComun, tickets, totalGastos, photoUrl } = body;
+    const { id, date, km, kmInicial, kmFinal, conductor, ayudanteNombre, vtCode, sobrante, production, entregaAyudante, cajaComun, tickets, totalGastos, photoUrl, recalculateFromSobrante } = body;
 
     if (!id) {
       return NextResponse.json({ error: 'Falta id del registro' }, { status: 400 });
+    }
+
+    if (recalculateFromSobrante === true) {
+      if (sobrante === undefined || sobrante === null || sobrante === '' || !Number.isFinite(Number(sobrante))) {
+        return NextResponse.json({ error: 'El valor de sobrante/faltante debe ser numérico' }, { status: 400 });
+      }
+
+      const targetDate = date || (body.date as string | undefined);
+      const targetConductor = conductor || (body.conductor as string | undefined);
+      const targetDisco = body.numeroDisco || (targetConductor ? targetConductor.match(/BUS-(\d{2})/i)?.[1] : null);
+
+      let existingRecord = await db.dailyRecord.findUnique({
+        where: { id },
+        include: { trips: { select: { efectivoReal: true } } },
+      });
+
+      if (!existingRecord && targetDate) {
+        existingRecord = await db.dailyRecord.findFirst({
+          where: {
+            date: targetDate,
+            ...(targetDisco
+              ? {
+                  OR: [
+                    { conductor: { contains: `BUS-${targetDisco}` } },
+                    { conductor: { contains: targetDisco } },
+                    { vtCode: { contains: targetDisco } },
+                  ],
+                }
+              : targetConductor
+              ? { conductor: targetConductor }
+              : {}),
+          },
+          include: { trips: { select: { efectivoReal: true } } },
+        });
+      }
+
+      if (!existingRecord) {
+        return NextResponse.json({ error: 'Registro no encontrado' }, { status: 404 });
+      }
+
+      const tripsEfectivoReal =
+        existingRecord.trips.length > 0
+          ? existingRecord.trips.reduce((s, t) => s + (Number(t.efectivoReal) || 0), 0)
+          : null;
+
+      const recalc = recalculateTotalsForSobrante({
+        newSobrante: Number(sobrante),
+        currentSobrante: Number(existingRecord.sobrante) || 0,
+        currentProduction: Number(existingRecord.production) || 0,
+        currentEntregaAyudante: Number(existingRecord.entregaAyudante) || 0,
+        cajaComun: Number(existingRecord.cajaComun) || 0,
+        totalGastos: Number(existingRecord.totalGastos) || 0,
+        tickets: Number(existingRecord.tickets) || 0,
+        tripsEfectivoReal,
+      });
+
+      const updatedRecord = await db.dailyRecord.update({
+        where: { id: existingRecord.id },
+        data: {
+          sobrante: recalc.sobrante,
+          production: recalc.production,
+          entregaAyudante: recalc.entregaAyudante,
+        },
+        include: {
+          trips: { orderBy: { order: 'asc' } },
+          expenses: { orderBy: { order: 'asc' } },
+        },
+      });
+
+      return NextResponse.json(updatedRecord);
     }
 
     const updateData: Record<string, unknown> = {};

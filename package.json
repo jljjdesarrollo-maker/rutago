@@ -1,6 +1,6 @@
 {
   "name": "rutago",
-  "version": "3.61.81",
+  "version": "3.61.82",
   "private": true,
   "description": "RutaGo - Control de transporte y venta de boletos",
   "scripts": {

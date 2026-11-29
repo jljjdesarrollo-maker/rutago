@@ -334,3 +334,74 @@ export const DAILY_RECORD_LIST_SELECT = {
   createdAt: true,
   updatedAt: true,
 } as const;
+
+export interface SobranteRecalculationInput {
+  newSobrante: number;
+  currentSobrante: number;
+  currentProduction: number;
+  currentEntregaAyudante: number;
+  cajaComun: number;
+  totalGastos: number;
+  tickets: number;
+  tripsEfectivoReal: number | null;
+}
+
+export interface SobranteRecalculationResult {
+  sobrante: number;
+  production: number;
+  entregaAyudante: number;
+  entregaCompania: number;
+}
+
+function roundCurrency2(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Recalcula los totales diarios oficiales de RutaGo cuando un Socio/Admin edita
+ * el campo `sobrante` (positivo = sobrante, negativo = faltante).
+ * Preserva la Regla Dual por Caja Común sin alterar trips, cajaComun, gastos ni tickets.
+ */
+export function recalculateTotalsForSobrante(
+  input: SobranteRecalculationInput
+): SobranteRecalculationResult {
+  const newSobrante = roundCurrency2(Number(input.newSobrante) || 0);
+  const currentSobrante = roundCurrency2(Number(input.currentSobrante) || 0);
+  const currentProduction = roundCurrency2(Number(input.currentProduction) || 0);
+  const currentEntregaAyudante = roundCurrency2(Number(input.currentEntregaAyudante) || 0);
+  const cajaComun = roundCurrency2(Number(input.cajaComun) || 0);
+  const totalGastos = roundCurrency2(Number(input.totalGastos) || 0);
+  const tickets = roundCurrency2(Number(input.tickets) || 0);
+  const entregaCompania = cajaComun > 0 ? roundCurrency2(cajaComun - tickets) : 0;
+
+  const hasValidTripsEfectivo =
+    input.tripsEfectivoReal !== null &&
+    Number.isFinite(input.tripsEfectivoReal) &&
+    (input.tripsEfectivoReal > 0 || roundCurrency2(currentProduction - cajaComun - currentSobrante) <= 0);
+
+  if (hasValidTripsEfectivo) {
+    const efectivoReal = roundCurrency2(input.tripsEfectivoReal as number);
+    const production = roundCurrency2(efectivoReal + cajaComun + newSobrante);
+    const entregaAyudante =
+      cajaComun > 0
+        ? roundCurrency2(efectivoReal + newSobrante - totalGastos)
+        : roundCurrency2(efectivoReal + newSobrante - (totalGastos + tickets));
+
+    return {
+      sobrante: newSobrante,
+      production,
+      entregaAyudante,
+      entregaCompania,
+    };
+  }
+
+  // Fallback para registros históricos sin trips o sin efectivoReal por vuelta
+  const delta = roundCurrency2(newSobrante - currentSobrante);
+  return {
+    sobrante: newSobrante,
+    production: roundCurrency2(currentProduction + delta),
+    entregaAyudante: roundCurrency2(currentEntregaAyudante + delta),
+    entregaCompania,
+  };
+}

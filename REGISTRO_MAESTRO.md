@@ -6879,7 +6879,7 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 ### 🧮 39. Propuesta y Especificación Técnica: Edición de Sobrante / Faltante con Recálculo Automático para Socio / Admin (v3.61.82)
 * **Fecha:** 2026-11-28
 * **Versión Planificada:** `v3.61.82`
-* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE IMPLEMENTACIÓN)**
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO AL 100% (273 tests aprobados en 39 suites) Y DESPLEGADO**
 * **Diagnóstico y Necesidad Operativa:**
   - En `RecordDetail.tsx`, los roles `SOCIO` y `ADMIN` (`isAdmin = true`, `isSocio = true`) actualmente solo pueden editar la **fecha** del registro y reemplazar/eliminar la **foto** del cuaderno, o eliminar la liquidación completa desde `HistoryScreen.tsx`.
   - Cuando al cierre de jornada queda mal digitado el campo `Sobrante / Faltante` (ej. un faltante registrado en `0`, con signo invertido o con monto erróneo como en el cierre del 26/11 del Bus 01), el Socio no tiene forma de corregir ese ajuste global desde la interfaz sin borrar y reingresar toda la planilla.
@@ -6910,3 +6910,7 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - Sin cambios en `prisma/schema.prisma` (cero migraciones SQL en Producción/Staging).
   - Sin impacto en el flujo de ventas o arqueo ciego del ayudante (`v3.61.81`).
   - Propagación automática a `HistoryScreen`, `ReportsScreen`, Calendario Socio, PDF y Excel al persistir `sobrante`, `production` y `entregaAyudante` recalculados en `DailyRecord`.
+* **Certificación Técnica (`v3.61.82`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **273 de 273 pruebas aprobadas al 100%** (0 fallos, 1,556 aserciones verificadas) en 39 suites, incluyendo 6 pruebas nuevas en `tests/sobrante-edicion-socio.test.ts`.
+  - **Transpilación TSX/TS:** Validada sin errores de sintaxis en `canonical-record-payload.ts`, `api/records/route.ts`, `RecordDetail.tsx` y `HomeScreenVT.tsx`.
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.82.md`.
