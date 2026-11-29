@@ -6873,3 +6873,40 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test tests/`):** **267 de 267 pruebas aprobadas al 100%** (0 fallos, 1,526 aserciones verificadas) en 38 suites, incluyendo 6 pruebas nuevas en `tests/arqueo-ciego-total-ayudante.test.ts`.
   - **Transpilación TSX/TS:** Validada sin errores de sintaxis ni regresiones de tipado en los 7 componentes modificados.
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.81.md`.
+
+---
+
+### 🧮 39. Propuesta y Especificación Técnica: Edición de Sobrante / Faltante con Recálculo Automático para Socio / Admin (v3.61.82)
+* **Fecha:** 2026-11-28
+* **Versión Planificada:** `v3.61.82`
+* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE IMPLEMENTACIÓN)**
+* **Diagnóstico y Necesidad Operativa:**
+  - En `RecordDetail.tsx`, los roles `SOCIO` y `ADMIN` (`isAdmin = true`, `isSocio = true`) actualmente solo pueden editar la **fecha** del registro y reemplazar/eliminar la **foto** del cuaderno, o eliminar la liquidación completa desde `HistoryScreen.tsx`.
+  - Cuando al cierre de jornada queda mal digitado el campo `Sobrante / Faltante` (ej. un faltante registrado en `0`, con signo invertido o con monto erróneo como en el cierre del 26/11 del Bus 01), el Socio no tiene forma de corregir ese ajuste global desde la interfaz sin borrar y reingresar toda la planilla.
+  - Además, aunque `PATCH /api/records` (`src/app/api/records/route.ts`) acepta `sobrante`, actualmente **no recalcula** `production` ni `entregaAyudante` en el servidor, y en `RecordDetail.tsx` la fila de `Sobrante / Faltante` incluso se ocultaba cuando su valor era `0`.
+* **Principio Contable y Reglas Canónicas:**
+  - **Edición acotada y segura:** El Socio/Admin edita únicamente `sobrante` (positivo `+` = sobrante; negativo `-` = faltante; `0` = sin ajuste) sin alterar `trips` (`income`, `efectivoReal`), `VentaBoleto`, `cajaComun`, `expenses` ni `tickets`.
+  - **Fórmulas oficiales de recálculo (Regla Dual por Caja Común):**
+    - `production = round2(tripsEfectivoReal + cajaComun + newSobrante)`
+    - Si `cajaComun > 0`: `entregaAyudante = round2(tripsEfectivoReal + newSobrante - totalGastos)` *(la compañía descuenta `tickets` de `cajaComun`, por lo que `entregaCompania = cajaComun - tickets` permanece inalterado)*.
+    - Si `cajaComun === 0`: `entregaAyudante = round2((tripsEfectivoReal + newSobrante) - (totalGastos + tickets))` *(`entregaCompania = 0`)*.
+    - **Fallback para registros históricos sin `trips`:** aplica el ajuste por diferencia (`delta = newSobrante - currentSobrante`) sobre `currentProduction` y `currentEntregaAyudante`.
+* **Cambios Planificados:**
+  1. `src/lib/canonical-record-payload.ts`:
+     - Exportar la función pura `recalculateTotalsForSobrante(...)` con las reglas canónicas descritas, compartida entre UI (vista previa en vivo), API (persistencia autoritativa en servidor) y suite de pruebas.
+  2. `src/app/api/records/route.ts` (`PATCH`):
+     - Aislado detrás de la bandera explícita `recalculateFromSobrante: true` para no alterar ninguna llamada previa a `PATCH` (fecha, foto o `vtCode`).
+     - Valida que `sobrante` sea un número finito válido (`Number.isFinite`), consulta el `DailyRecord` actual (por `id` o con el fallback unívoco `date` + `disco`) junto con sus `trips` (`efectivoReal`), ejecuta `recalculateTotalsForSobrante` en el servidor y actualiza atómicamente `sobrante`, `production` y `entregaAyudante` en PostgreSQL.
+  3. `src/components/transport/RecordDetail.tsx`:
+     - Mostrar siempre la fila `Sobrante / Faltante` dentro de la tarjeta *Summary Financiero* (aun cuando valga `0`).
+     - Habilitar el botón `(Editar)` exclusivamente para `showSocioAudit` (`SOCIO` / `ADMIN`).
+     - Modo edición móvil-amigable con selector rápido **`Faltante (-)` / `Sobrante (+)`**, input numérico de monto y **vista previa en tiempo real** de `Producción`, `Entrega Ayudante` y auditoría de cuadre (`tripsDiff + sobrante`) antes de guardar.
+     - Sincronización inmediata del registro actualizado en estado (`setLiveRecord`, `onRecordUpdated`) y respaldo local (`localStorage`).
+  4. `src/components/transport/HomeScreenVT.tsx` & `package.json`:
+     - Actualizar versión a `v3.61.82`.
+  5. `tests/sobrante-edicion-socio.test.ts`:
+     - Suite de pruebas unitarias cubriendo `cajaComun > 0`, `cajaComun === 0`, transición `0 -> negativo`, `negativo -> positivo`, retorno a `0`, redondeo a 2 decimales y fallback sin `trips`.
+* **Garantías de No Regresión:**
+  - Sin cambios en `prisma/schema.prisma` (cero migraciones SQL en Producción/Staging).
+  - Sin impacto en el flujo de ventas o arqueo ciego del ayudante (`v3.61.81`).
+  - Propagación automática a `HistoryScreen`, `ReportsScreen`, Calendario Socio, PDF y Excel al persistir `sobrante`, `production` y `entregaAyudante` recalculados en `DailyRecord`.
