@@ -6837,3 +6837,34 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
      - Nueva suite con 6 pruebas unitarias validando `getOffsetCabeceraMinutos`, habilitación 45 min antes de salida real en El Tambo / La Elvira / Zahuayco (`Rol - 105m`), Yangana (`Rol - 75m`, incluyendo retorno pernocta Día 2), rutas de ida desde Loja (`45m` exactos) y configuración personalizada (`30m` base).
 * **Certificación Técnica:**
   - **Pruebas Unitarias:** **261 de 261 pruebas aprobadas al 100%** (0 fallos, 1,487 aserciones verificadas) en 37 archivos de test (`bun test tests/`).
+
+---
+
+### 🛡️ 38. Propuesta y Especificación Técnica: Blindaje Total de Arqueo Ciego para el Rol de Ayudante (v3.61.81)
+* **Fecha:** 2026-11-28
+* **Versión Objetivo:** `v3.61.81`
+* **Estado:** 🟡 **PROPUESTA APROBADA — PENDIENTE DE IMPLEMENTACIÓN**
+* **Diagnóstico y Causa Raíz:**
+  - Aunque `ArqueoScreen.tsx` ocultaba `totalSistema` y las alertas de `SOBRANTE`/`FALTANTE` al momento de cerrar cada vuelta, una auditoría completa del flujo del ayudante detectó fugas visuales que le permitían conocer exactamente cuánto había vendido la aplicación antes, durante o después del arqueo:
+    1. `TicketScreen.tsx` (líneas 395–398 y 471–485): mostraba el acumulado en vivo `${totalHoy.toFixed(2)}` y `{ventasHoy} bol` en la esquina superior derecha del header, además del monto `$X.XX` en el flash verde de confirmación.
+    2. `FrecuenciaSelector.tsx` (líneas 902–913, 606–620 y 984–997): mostraba `${estado.totalRecaudado.toFixed(2)}` y `{estado.ventasCount} boletos` en cada tarjeta (tanto `abierta` como `cerrada`), además de sumar `totalRecaudado` de frecuencias abiertas en el Hero superior y mostrar `Total Boletos` al completar la jornada.
+    3. `ArqueoScreen.tsx` (línea 298): conservaba el texto `"Al asentar se revelará el cuadre..."`, aunque el comprobante posterior ya es neutro.
+    4. `ArqueoGeneralScreen.tsx` (líneas 962–1101 y 1539–1546): mostraba explícitamente al ayudante las columnas **`Sistema`** (`f.totalRecaudado`), **`Dif.`**, **`Total Sistema`**, **`Diferencia global`**, `{totalVentas} boletos vendidos` y **`Diferencia vs Sistema`**.
+    5. `AyudanteJornadaCard.tsx` (líneas 42–58 y 122–150): sumaba `curr.totalRecaudado` de frecuencias abiertas dentro de `EN CAJA DE RUTA` y mostraba el conteo de pasajeros.
+    6. `SyncScreen.tsx` (línea 175): listaba cada venta pendiente con su valor cobrado (`- ${(v.cobrado ?? 0).toFixed(2)}`).
+* **Principio Operativo Aprobado:**
+  - El ayudante **NUNCA** debe ver el total vendido en el sistema (`totalHoy`, `totalRecaudado`, `totalIngresosAuto`), ni conteos acumulados de boletos, ni diferencias (`SOBRANTE`/`FALTANTE`/`Dif.`).
+  - El ayudante únicamente registra y visualiza:
+    1. El **Efectivo Contado en Mano** que él mismo digita en billetes/monedas.
+    2. El valor de **Caja Común (Oficina Loja)**, claramente etiquetado como **retenido en oficina (no se entrega al ayudante en efectivo)**.
+    3. Al cierre del día (`ArqueoGeneralScreen.tsx`), únicamente su **Efectivo Contado**, **Caja Común retenida**, **Gastos**, **Tickets** y **Entrega Física del Ayudante**.
+  - **Preservación Contable en Segundo Plano:** Todos los valores del sistema (`totalSistema`, `totalIngresosAuto`, `f.totalRecaudado`, `f.diferencia`, `ventasCount`) permanecen intactos en IndexedDB, `localStorage` y el payload enviado a `/api/records` para auditoría exclusiva del Socio / Admin en `HistoryScreen`, `RecordDetail`, `ReportsScreen` y `BenchmarkScreen`.
+* **Cambios Planificados:**
+  1. `src/components/transport/TicketScreen.tsx`: ocultar badge `$totalHoy / {ventasHoy} bol` del header (reemplazado por indicador neutro `En venta` / `Cobro activo`) y ocultar el monto acumulado/cobrado en el flash verde de confirmación (manteniendo el aviso de `VUELTO` cuando aplique y actualizando los estados internos para compatibilidad con optimización Fase 4).
+  2. `src/components/transport/FrecuenciaSelector.tsx`: ocultar `ventasCount` y `totalRecaudado` en tarjetas abiertas/cerradas; mostrar en tarjetas cerradas únicamente `Ef. Declarado` y `CC Ofic` (retenido en oficina); calcular el Hero superior y el resumen de fin de jornada exclusivamente con efectivo declarado en arqueos + caja común retenida en oficina; reforzar etiqueta de retención en el modal de Caja Común.
+  3. `src/components/transport/ArqueoScreen.tsx`: actualizar textos de Caja Común (aclarando retención en oficina) y reemplazar el texto `"Al asentar se revelará el cuadre..."` por `"Al asentar se registrará tu conteo y se habilitará la siguiente frecuencia"`.
+  4. `src/components/transport/ArqueoGeneralScreen.tsx`: ocultar columnas `Sistema` y `Dif.`, `Total Sistema`, `Diferencia global`, `{totalVentas} boletos vendidos` y `Diferencia vs Sistema` en la interfaz del ayudante; mostrar `Ef. Mano`, `C. Común (Retenido Ofic.)`, `Total Efectivo Contado`, `Gastos`, `Tickets`, `Entrega Ayudante` y `Entrega Compañía`, preservando intacto el payload `saveArqueoPayload` hacia el servidor.
+  5. `src/components/transport/AyudanteJornadaCard.tsx`: sumar únicamente `arqueoEfectivo` de vueltas cerradas (+ `ingresoEspecialMonto` + `cajaComunMonto`) y ocultar el conteo de pasajeros en la tarjeta del ayudante.
+  6. `src/components/transport/SyncScreen.tsx`: eliminar `-${(v.cobrado ?? 0).toFixed(2)}` de la lista de ventas pendientes.
+  7. `src/components/transport/HomeScreenVT.tsx` & `package.json`: actualizar versión a `v3.61.81`.
+  8. `tests/arqueo-ciego-total-ayudante.test.ts`: nueva suite de pruebas certificando ceguera total en las 6 pantallas del ayudante y preservación de métricas para el Socio.
