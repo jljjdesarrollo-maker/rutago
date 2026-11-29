@@ -392,9 +392,9 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
             </div>
             <div className="inline-block px-2 py-0.5 rounded-full bg-white/20 text-[9px] font-bold uppercase">{direccionLabel}</div>
           </div>
-          <div className="text-right bg-black/25 px-2 py-1 rounded-xl border border-white/10 shrink-0">
-            <div className="text-[10px] font-black uppercase text-emerald-300">${totalHoy.toFixed(2)}</div>
-            <div className="text-[9px] font-bold text-white/80">{ventasHoy} bol</div>
+          <div className="text-right bg-black/25 px-2.5 py-1 rounded-xl border border-white/10 shrink-0">
+            <div className="text-[10px] font-black uppercase text-emerald-300">En venta</div>
+            <div className="text-[9px] font-bold text-white/80">Arqueo ciego</div>
           </div>
         </div>
       </div>
@@ -473,7 +473,7 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
             <div className="flex items-center gap-2 min-w-0">
               <Check className="w-4 h-4 flex-shrink-0" />
               <div className="text-xs font-bold truncate">
-                ✓ {lastSale.parada}{lastSale.cantidad && lastSale.cantidad > 1 ? ` x${lastSale.cantidad}` : ''} — ${lastSale.monto.toFixed(2)} ({lastSale.tipo})
+                ✓ {lastSale.parada}{lastSale.cantidad && lastSale.cantidad > 1 ? ` x${lastSale.cantidad}` : ''} — Boleto registrado ({lastSale.tipo})
               </div>
             </div>
             {lastSale.vuelto !== undefined && lastSale.vuelto > 0 && (

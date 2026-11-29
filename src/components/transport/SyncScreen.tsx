@@ -172,7 +172,7 @@ export function SyncScreen({ session, onBack }: Props) {
               {ventas.map((v) => (
                 <div key={v.id} className="flex items-center justify-between py-2 px-3 bg-gray-50 rounded-lg">
                   <div>
-                    <div className="text-sm font-medium text-[#3A3A3A]">{v.parada || 'Sin parada'} - ${(v.cobrado ?? 0).toFixed(2)}</div>
+                    <div className="text-sm font-medium text-[#3A3A3A]">{v.parada || 'Sin parada'}</div>
                     <div className="text-xs text-gray-400">{v.fecha || ''} {v.hora || ''} - {v.frecuenciaNombre || v.frecuenciaId || ''}</div>
                   </div>
                   <span className={`text-xs px-2 py-0.5 rounded-full ${v.syncStatus === 'error' ? 'bg-red-100 text-red-600' : 'bg-yellow-100 text-yellow-600'}`}>

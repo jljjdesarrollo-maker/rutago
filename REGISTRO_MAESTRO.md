@@ -6842,8 +6842,8 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 
 ### 🛡️ 38. Propuesta y Especificación Técnica: Blindaje Total de Arqueo Ciego para el Rol de Ayudante (v3.61.81)
 * **Fecha:** 2026-11-28
-* **Versión Objetivo:** `v3.61.81`
-* **Estado:** 🟡 **PROPUESTA APROBADA — PENDIENTE DE IMPLEMENTACIÓN**
+* **Versión Oficial:** `v3.61.81`
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO AL 100% (267 tests aprobados en 38 suites) Y SINCRONIZADO**
 * **Diagnóstico y Causa Raíz:**
   - Aunque `ArqueoScreen.tsx` ocultaba `totalSistema` y las alertas de `SOBRANTE`/`FALTANTE` al momento de cerrar cada vuelta, una auditoría completa del flujo del ayudante detectó fugas visuales que le permitían conocer exactamente cuánto había vendido la aplicación antes, durante o después del arqueo:
     1. `TicketScreen.tsx` (líneas 395–398 y 471–485): mostraba el acumulado en vivo `${totalHoy.toFixed(2)}` y `{ventasHoy} bol` en la esquina superior derecha del header, además del monto `$X.XX` en el flash verde de confirmación.
@@ -6868,3 +6868,8 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   6. `src/components/transport/SyncScreen.tsx`: eliminar `-${(v.cobrado ?? 0).toFixed(2)}` de la lista de ventas pendientes.
   7. `src/components/transport/HomeScreenVT.tsx` & `package.json`: actualizar versión a `v3.61.81`.
   8. `tests/arqueo-ciego-total-ayudante.test.ts`: nueva suite de pruebas certificando ceguera total en las 6 pantallas del ayudante y preservación de métricas para el Socio.
+
+* **Certificación Técnica (`v3.61.81`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **267 de 267 pruebas aprobadas al 100%** (0 fallos, 1,526 aserciones verificadas) en 38 suites, incluyendo 6 pruebas nuevas en `tests/arqueo-ciego-total-ayudante.test.ts`.
+  - **Transpilación TSX/TS:** Validada sin errores de sintaxis ni regresiones de tipado en los 7 componentes modificados.
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.81.md`.

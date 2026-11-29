@@ -735,7 +735,10 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
           <CheckCircle2 className="w-20 h-20 mb-4" />
           <h1 className="text-2xl font-black mb-2">ARQUEO GENERAL GUARDADO</h1>
           <p className="text-white/80 text-sm mb-1">{session.nombre} — {workDate(session)}</p>
-          <p className="text-white/80 text-sm mb-6">{totalVentas} ventas · ${totalIngresosAuto.toFixed(2)} ingresos</p>
+          <p className="text-white/80 text-sm mb-6">
+            Efectivo Contado: ${totalEfectivoReal.toFixed(2)}
+            {totalCajaComunMonto > 0 ? ` · Caja Común (Ofic.): $${totalCajaComunMonto.toFixed(2)}` : ''}
+          </p>
 
           {guardadoOffline && (
             <div className="bg-yellow-500/20 border border-yellow-400/30 rounded-2xl px-5 py-3 mb-6 text-center">
@@ -949,10 +952,10 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
           </div>
         )}
 
-        {/* 1. INGRESOS POR FRECUENCIA — Sistema vs Efectivo Real */}
+        {/* 1. INGRESOS DECLARADOS POR FRECUENCIA — Arqueo Ciego (sin revelar valores de sistema ni diferencias) */}
         <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm">
           <h3 className="font-bold text-[#3A3A3A] mb-3 text-sm uppercase flex items-center gap-2">
-            <DollarSign className="w-4 h-4 text-green-600" /> Ingresos por Frecuencia
+            <DollarSign className="w-4 h-4 text-green-600" /> Ingresos Declarados por Frecuencia
           </h3>
           {frecuencias.length === 0 ? (
             <p className="text-gray-400 text-xs text-center py-4">No hay frecuencias cerradas</p>
@@ -961,12 +964,10 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
               {/* Header row */}
               <div className="flex items-center justify-between px-3 py-1 text-[10px] font-bold text-gray-400 uppercase">
                 <div className="flex-1">Frecuencia</div>
-                <div className="w-20 text-right">Sistema</div>
-                <div className="w-20 text-right">Real</div>
-                <div className="w-16 text-right">Dif.</div>
+                <div className="w-24 text-right">Ef. Mano</div>
+                <div className="w-20 text-right">C. Común</div>
               </div>
               {frecuencias.map((f, i) => {
-                const hasDiff = Math.abs(f.diferencia) >= 0.01;
                 if (f.isNoRealizada && !f.isIngresoEspecial) {
                   return (
                     <div key={f.estadoId} className="flex items-center justify-between py-2 px-3 rounded-xl bg-orange-50 border border-orange-200">
@@ -977,13 +978,10 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
                           <div className="text-[10px] text-orange-500">No realizada: {f.motivoNoRealizada || 'Sin motivo'}</div>
                         </div>
                       </div>
-                      <div className="w-20 text-right">
+                      <div className="w-24 text-right">
                         <span className="text-xs text-gray-400">—</span>
                       </div>
                       <div className="w-20 text-right">
-                        <span className="text-xs text-gray-400">—</span>
-                      </div>
-                      <div className="w-16 text-right">
                         <span className="text-xs text-gray-400">—</span>
                       </div>
                     </div>
@@ -999,13 +997,10 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
                           <div className="text-[10px] text-amber-500">Viaje especial</div>
                         </div>
                       </div>
-                      <div className="w-20 text-right">
-                        <div className="font-black text-amber-700">${f.totalRecaudado.toFixed(2)}</div>
-                      </div>
-                      <div className="w-20 text-right">
+                      <div className="w-24 text-right">
                         <div className="font-black text-amber-700">${f.efectivoContado.toFixed(2)}</div>
                       </div>
-                      <div className="w-16 text-right">
+                      <div className="w-20 text-right">
                         <span className="text-xs text-gray-400">—</span>
                       </div>
                     </div>
@@ -1020,20 +1015,17 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
                       </span>
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-[#3A3A3A] truncate">{f.hora} — {f.nombre}</div>
-                        <div className="text-[10px] text-gray-400">{f.ventasCount} ventas{f.boletosCaja > 0 ? ` + ${f.boletosCaja} c.comun` : ''}</div>
+                        <div className="text-[10px] text-gray-400">
+                          {f.boletosCaja > 0 ? `${f.boletosCaja} bol. Caja Común (Oficina)` : 'Conteo físico declarado'}
+                        </div>
                       </div>
                     </div>
-                    <div className="w-20 text-right">
-                      <div className="font-bold text-[#3A3A3A]">${f.totalRecaudado.toFixed(2)}</div>
-                    </div>
-                    <div className="w-20 text-right">
+                    <div className="w-24 text-right">
                       <div className="font-black text-green-700">${f.efectivoContado.toFixed(2)}</div>
                     </div>
-                    <div className="w-16 text-right">
-                      {hasDiff ? (
-                        <span className={`text-xs font-bold ${f.diferencia > 0 ? 'text-blue-600' : 'text-red-600'}`}>
-                          {f.diferencia > 0 ? '+' : ''}{f.diferencia.toFixed(2)}
-                        </span>
+                    <div className="w-20 text-right">
+                      {f.cajaComunMonto && f.cajaComunMonto > 0 ? (
+                        <span className="text-xs font-bold text-purple-700">${f.cajaComunMonto.toFixed(2)}</span>
                       ) : (
                         <span className="text-xs text-gray-400">—</span>
                       )}
@@ -1073,31 +1065,18 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
                   </div>
                 );
               })}
-              {/* Totals row */}
+              {/* Totals row (solo valores declarados por el ayudante + caja común retenida) */}
               <div className="border-t-2 border-green-200 pt-2 mt-2 space-y-1">
                 <div className="flex justify-between items-center">
-                  <span className="font-bold text-[#3A3A3A] text-xs">Total Sistema</span>
-                  <span className="font-bold text-sm text-[#3A3A3A]">${totalIngresosAuto.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="font-bold text-green-700 text-xs">Total Efectivo Real</span>
+                  <span className="font-bold text-green-700 text-xs">Total Efectivo Contado en Mano</span>
                   <span className="font-black text-lg text-green-700">${totalEfectivoReal.toFixed(2)}</span>
                 </div>
-                {Math.abs(totalDiferencia) >= 0.01 && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs text-gray-500">Diferencia global</span>
-                    <span className={`text-xs font-bold ${totalDiferencia > 0 ? 'text-blue-600' : 'text-red-600'}`}>
-                      {totalDiferencia > 0 ? '+' : ''}{totalDiferencia.toFixed(2)}
-                    </span>
-                  </div>
-                )}
                 {totalCajaComunPasajeros > 0 && (
                   <div className="flex justify-between items-center">
-                    <span className="text-xs font-bold text-purple-700">Caja Comun (Ofi.Loja): {totalCajaComunPasajeros} boletos</span>
+                    <span className="text-xs font-bold text-purple-700">Caja Común (Retenido Ofi. Loja): {totalCajaComunPasajeros} boletos</span>
                     <span className="font-bold text-sm text-purple-700">${totalCajaComunMonto.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="text-right text-[10px] text-gray-400">{totalVentas} boletos vendidos</div>
               </div>
             </div>
           )}
@@ -1533,17 +1512,9 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
         <div className="bg-[#3A3A3A] text-white rounded-2xl p-4 space-y-2">
           <p className="text-xs font-bold uppercase tracking-wider text-white/50">Liquidación del Día</p>
           <div className="flex justify-between text-sm">
-            <span className="text-white/60">Efectivo Real (Contado)</span>
+            <span className="text-white/60">Efectivo Contado en Mano</span>
             <span className="font-semibold text-green-400">${totalEfectivoReal.toFixed(2)}</span>
           </div>
-          {Math.abs(totalDiferencia) >= 0.01 && (
-            <div className="flex justify-between text-sm">
-              <span className="text-white/60">Diferencia vs Sistema</span>
-              <span className={`font-semibold ${totalDiferencia > 0 ? 'text-blue-400' : 'text-red-400'}`}>
-                {totalDiferencia > 0 ? '+' : ''}{totalDiferencia.toFixed(2)}
-              </span>
-            </div>
-          )}
           {sobranteNum !== 0 && (
             <div className="flex justify-between text-sm">
               <span className="text-white/60">Ajuste Manual</span>
@@ -1558,7 +1529,7 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
           <p className="text-[10px] text-white/30">Efectivo Real + Caja Común + Ajuste Manual</p>
           {totalCajaComunPasajeros > 0 && (
             <div className="flex justify-between text-sm">
-              <span className="text-purple-300">Caja Comun (Ofi.Loja): {totalCajaComunPasajeros} boletos</span>
+              <span className="text-purple-300">Caja Común (Ofi. Loja, retenido): {totalCajaComunPasajeros} boletos</span>
               <span className="font-semibold text-purple-300">${totalCajaComunMonto.toFixed(2)}</span>
             </div>
           )}

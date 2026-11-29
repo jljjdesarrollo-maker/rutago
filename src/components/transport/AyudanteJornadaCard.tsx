@@ -38,20 +38,20 @@ export function AyudanteJornadaCard({ user, busNumero, onGoToBoletos }: Ayudante
             const pendientes = estados.find(e => e.estado === 'pendiente');
             const proxima = abiertas ? `${abiertas.hora} (${abiertas.nombre})` : pendientes ? `${pendientes.hora} (${pendientes.nombre})` : null;
 
-            // Suma del dinero real determinado: efectivo contado en mano + valor retenido por caja común
+            // Arqueo Ciego Total: sumar ÚNICAMENTE efectivo contado declarado en vueltas cerradas + caja común retenida en oficina (NUNCA ventas abiertas del sistema)
             const totalEfectivoContado = estados.reduce((acc, curr) => {
               if (curr.estado === 'cerrada') {
-                return acc + ((curr as any).arqueoEfectivo != null ? Number((curr as any).arqueoEfectivo) : (curr.totalRecaudado || 0));
+                return acc + ((curr as any).arqueoEfectivo != null ? Number((curr as any).arqueoEfectivo) : 0);
               }
               if (curr.estado === 'no_realizada' && (curr.ingresoEspecialMonto || 0) > 0) {
                 return acc + (curr.ingresoEspecialMonto || 0);
               }
-              return acc + (curr.totalRecaudado || 0);
+              return acc;
             }, 0);
 
             const totalCajaComun = estados.reduce((acc, curr) => acc + ((curr as any).cajaComunMonto || 0), 0);
             const totalProduccionDeterminado = totalEfectivoContado + totalCajaComun;
-            const totalBoletos = estados.reduce((acc, curr) => acc + (curr.ventasCount || 0), 0);
+            const totalBoletos = 0;
 
             setResumenTurno({
               totalRecaudado: totalProduccionDeterminado,
@@ -123,7 +123,7 @@ export function AyudanteJornadaCard({ user, busNumero, onGoToBoletos }: Ayudante
               ${(resumenTurno?.totalRecaudado ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <div className="text-xs sm:text-sm font-black uppercase tracking-widest text-emerald-200/90 mt-1">
-              EN CAJA DE RUTA
+              DECLARADO EN ARQUEOS
             </div>
           </>
         ) : (
@@ -145,7 +145,7 @@ export function AyudanteJornadaCard({ user, busNumero, onGoToBoletos }: Ayudante
           <>
             <div className="flex items-center gap-1.5 truncate">
               <Users className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              <span><strong>{resumenTurno.totalBoletos}</strong> pasajeros</span>
+              <span>Arqueo ciego activo</span>
             </div>
             <div className="flex items-center gap-1.5 truncate">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />

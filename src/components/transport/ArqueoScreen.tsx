@@ -128,7 +128,7 @@ export function ArqueoScreen({ session, estado, connection, esUltima, onArqueoCo
             </div>
             {cajaComunCount > 0 && cajaComunMonto > 0 && (
               <div className="border-t border-white/20 pt-2 flex justify-between items-center text-xs">
-                <span className="text-white/80 font-medium">Caja Común ({cajaComunCount} bol.):</span>
+                <span className="text-white/80 font-medium">Caja Común ({cajaComunCount} bol. ret. oficina):</span>
                 <span className="font-black text-sm text-white">${cajaComunMonto.toFixed(2)}</span>
               </div>
             )}
@@ -266,7 +266,7 @@ export function ArqueoScreen({ session, estado, connection, esUltima, onArqueoCo
         {cajaComunCount > 0 && cajaComunMonto > 0 && (
           <div className="bg-purple-50 rounded-2xl border border-purple-200 p-4 shadow-sm">
             <h3 className="font-bold text-purple-900 mb-1 text-xs uppercase tracking-wide">Caja Común (Boletería Terminal Loja)</h3>
-            <p className="text-[11px] text-purple-700 mb-2">Boletos físicos vendidos en ventanilla antes de la salida:</p>
+            <p className="text-[11px] text-purple-700 mb-2">Boletos vendidos en ventanilla (valor retenido en oficina, no sumado a tu efectivo en mano):</p>
             <div className="flex justify-between items-center bg-white/70 p-2.5 rounded-xl border border-purple-200">
               <span className="text-xs text-purple-950 font-bold">{cajaComunCount} boletos emitidos en ventanilla</span>
               <span className="font-black text-base text-purple-900">${cajaComunMonto.toFixed(2)}</span>
@@ -295,7 +295,7 @@ export function ArqueoScreen({ session, estado, connection, esUltima, onArqueoCo
             )}
           </button>
           <p className="text-center text-xs text-slate-500 font-medium">
-            {esUltima ? 'Al asentar se completará el turno y se confrontará la caja' : 'Al asentar se revelará el cuadre y se habilitará la siguiente frecuencia'}
+            {esUltima ? 'Al asentar se completará el turno y se registrará tu conteo' : 'Al asentar se registrará tu conteo y se habilitará la siguiente frecuencia'}
           </p>
         </div>
       </div>

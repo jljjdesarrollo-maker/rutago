@@ -513,20 +513,17 @@ export function FrecuenciaSelector({ session, onOpenFrequency, onGoToArqueo, onG
   // Check if ALL frequencies are done (cerrada or no_realizada)
   const allFrecuenciasDone = estados.length > 0 && estados.every(e => e.estado === 'cerrada' || e.estado === 'no_realizada');
 
-  // Totals across all frequencies (Regla Contable: Efectivo Real Contado + Caja Común Retenido en Oficina)
-  const totalVentasAll = estados.reduce((s, e) => s + e.ventasCount, 0);
+  // Totals visibles al ayudante (Arqueo Ciego Total: SOLO montos declarados en arqueos y caja común retenida en oficina; NUNCA ventas abiertas ni total del sistema)
   const totalEfectivoRealContado = estados.reduce((s, e) => {
     if (e.estado === 'cerrada') {
-      return s + ((e as any).arqueoEfectivo != null ? Number((e as any).arqueoEfectivo) : (e.totalRecaudado || 0));
+      return s + ((e as any).arqueoEfectivo != null ? Number((e as any).arqueoEfectivo) : 0);
     }
     if (e.estado === 'no_realizada' && (e.ingresoEspecialMonto || 0) > 0) {
       return s + (e.ingresoEspecialMonto || 0);
     }
-    return s + (e.totalRecaudado || 0);
+    return s;
   }, 0);
   const totalCajaComunRetenido = estados.reduce((s, e) => s + ((e as any).cajaComunMonto || 0), 0);
-  const totalProduccionJornada = totalEfectivoRealContado + totalCajaComunRetenido;
-  const totalRecaudadoAll = totalProduccionJornada;
   const cerradasCount = estados.filter(e => e.estado === 'cerrada').length;
 
   // SYNC control: ALWAYS block arqueo general if there are pending ventas
@@ -604,27 +601,21 @@ export function FrecuenciaSelector({ session, onOpenFrequency, onGoToArqueo, onG
 
           <div className="grid grid-cols-3 gap-2 text-center mb-3">
             <div className="bg-white/5 rounded-2xl p-2 border border-white/10">
-              <span className="text-[9px] text-slate-400 uppercase font-black block">Producción Total</span>
+              <span className="text-[9px] text-slate-400 uppercase font-black block">Efectivo en Mano</span>
               <span className="text-base font-black text-emerald-300">
-                ${totalProduccionJornada.toFixed(2)}
-              </span>
-              {totalCajaComunRetenido > 0 ? (
-                <span className="text-[9px] text-slate-300 block font-semibold truncate">
-                  ${totalEfectivoRealContado.toFixed(2)} Ef. + ${totalCajaComunRetenido.toFixed(2)} CC
-                </span>
-              ) : (
-                <span className="text-[9px] text-slate-400 block font-medium">
-                  Efectivo Contado
-                </span>
-              )}
-            </div>
-            <div className="bg-white/5 rounded-2xl p-2 border border-white/10">
-              <span className="text-[9px] text-slate-400 uppercase font-black block">Boletos</span>
-              <span className="text-base font-black text-white">
-                {totalVentasAll}
+                ${totalEfectivoRealContado.toFixed(2)}
               </span>
               <span className="text-[9px] text-slate-400 block font-medium">
-                Pasajeros
+                Conteo declarado
+              </span>
+            </div>
+            <div className="bg-white/5 rounded-2xl p-2 border border-white/10">
+              <span className="text-[9px] text-slate-400 uppercase font-black block">Caja Común</span>
+              <span className="text-base font-black text-purple-300">
+                ${totalCajaComunRetenido.toFixed(2)}
+              </span>
+              <span className="text-[9px] text-slate-400 block font-medium">
+                Retenido oficina
               </span>
             </div>
             <div className="bg-white/5 rounded-2xl p-2 border border-white/10">
@@ -816,8 +807,10 @@ export function FrecuenciaSelector({ session, onOpenFrequency, onGoToArqueo, onG
                 </div>
               </div>
 
-              <p className="text-sm font-bold text-[#3A3A3A] mb-3">Caja Comun (Ofi. Loja)</p>
-              <p className="text-xs text-gray-500 mb-3">Boletos fisicos recogidos de oficina Loja</p>
+              <p className="text-sm font-bold text-[#3A3A3A] mb-2">Caja Comun (Ofi. Loja)</p>
+              <p className="text-xs text-purple-700 font-medium mb-3 bg-purple-50 border border-purple-200 rounded-xl p-2.5">
+                Boletos vendidos en ventanilla de Oficina Loja (valor retenido en oficina, no se entrega al ayudante en efectivo).
+              </p>
 
               {/* Contador de pasajeros */}
               <div className="flex items-center gap-3 mb-4">
@@ -898,17 +891,26 @@ export function FrecuenciaSelector({ session, onOpenFrequency, onGoToArqueo, onG
                   </div>
                 </div>
                 <div className="text-xs text-gray-500 mb-1">{estado.ruta} · {estado.direccion}</div>
-                {/* Stats bar: boletos + recaudado - visible when has sales or is cerrada */}
-                {(estado.ventasCount > 0 || estado.estado === 'cerrada') && (
-                  <div className="flex gap-3 mb-2">
-                    <div className="flex items-center gap-1 bg-green-50 text-green-700 px-2 py-1 rounded-lg text-xs font-bold">
+                {/* Barra neutra de Arqueo Ciego: jamás revela totalRecaudado ni conteo de boletos del sistema al ayudante */}
+                {estado.estado === 'abierta' && (
+                  <div className="flex gap-2 mb-2">
+                    <div className="flex items-center gap-1 bg-emerald-50 text-emerald-700 px-2 py-1 rounded-lg text-[11px] font-bold">
                       <Ticket className="w-3 h-3" />
-                      <span>{estado.ventasCount} boleto{estado.ventasCount !== 1 ? 's' : ''}</span>
+                      <span>Venta en curso · Cierre ciego al finalizar</span>
                     </div>
-                    <div className={`flex items-center gap-1 ${rutaColor.badge} px-2 py-1 rounded-lg text-xs font-bold`}>
+                  </div>
+                )}
+                {estado.estado === 'cerrada' && (
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    <div className="flex items-center gap-1 bg-green-50 text-green-700 px-2 py-1 rounded-lg text-xs font-bold">
                       <DollarSign className="w-3 h-3" />
-                      <span>${estado.totalRecaudado.toFixed(2)}</span>
+                      <span>Ef. Declarado: ${Number((estado as any).arqueoEfectivo ?? 0).toFixed(2)}</span>
                     </div>
+                    {((estado as any).cajaComunMonto || 0) > 0 && (
+                      <div className="flex items-center gap-1 bg-purple-50 text-purple-700 px-2 py-1 rounded-lg text-xs font-bold">
+                        <span>CC Ofic. (ret.): ${Number((estado as any).cajaComunMonto || 0).toFixed(2)}</span>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="flex gap-2">
@@ -983,12 +985,12 @@ export function FrecuenciaSelector({ session, onOpenFrequency, onGoToArqueo, onG
             </div>
             <div className="flex gap-4 mb-3 text-white">
               <div>
-                <p className="text-white/60 text-[10px]">Total Boletos</p>
-                <p className="font-black text-lg leading-tight">{totalVentasAll}</p>
+                <p className="text-white/60 text-[10px]">Efectivo en Mano</p>
+                <p className="font-black text-lg leading-tight">${totalEfectivoRealContado.toFixed(2)}</p>
               </div>
               <div>
-                <p className="text-white/60 text-[10px]">Total Recaudado</p>
-                <p className="font-black text-lg leading-tight">${totalRecaudadoAll.toFixed(2)}</p>
+                <p className="text-white/60 text-[10px]">Caja Común (Ofic.)</p>
+                <p className="font-black text-lg leading-tight">${totalCajaComunRetenido.toFixed(2)}</p>
               </div>
               <div>
                 <p className="text-white/60 text-[10px]">Cerradas</p>
