@@ -377,7 +377,7 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
         // 1. Consultar registros del servidor (hasta 90 para tener amplia cobertura histórica)
         let serverRecords: any[] = [];
         try {
-          const res = await fetch('/api/records?limit=90');
+          const res = await fetch(`/api/records?limit=90&busId=${encodeURIComponent(targetBusId)}`);
           if (res.ok) {
             serverRecords = await res.json();
           }
@@ -430,8 +430,8 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
               return true;
             }
 
-            // Coincidencia por campo conductor estructurado ("BUS-XX")
-            if (rConductor === `BUS-${targetDisco}` || rConductor === targetDisco) {
+            // Coincidencia por campo conductor estructurado ("BUS-XX" o "BUS-XX - Nombre Chofer")
+            if (rConductor.startsWith(`BUS-${targetDisco}`) || rConductor === targetDisco) {
               return true;
             }
 
@@ -442,12 +442,21 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
 
             return false;
           })
-          .sort((a, b) => b.date.localeCompare(a.date));
+          .sort((a, b) => {
+            const dateCmp = b.date.localeCompare(a.date);
+            if (dateCmp !== 0) return dateCmp;
+            const kmA = parseInt(String(a.kmFinal || a.km || '0').replace(/\D/g, ''), 10) || 0;
+            const kmB = parseInt(String(b.kmFinal || b.km || '0').replace(/\D/g, ''), 10) || 0;
+            return kmB - kmA;
+          });
 
         const prev = prevCandidates[0];
         if (prev && !cancelled) {
           // Priorizar siempre kmFinal (tacómetro acumulado del odómetro de llegada)
           const valor = prev.kmFinal ? prev.kmFinal : prev.km;
+          if (prev.kmFinal) {
+            saveBusOdometer(targetDisco, String(prev.kmFinal), prev.date);
+          }
           setKmInicial(valor.toString());
           setKmInicialOrigen(`Sugerido del ${prev.date} (Bus ${currentBus.numeroDisco})`);
           return;

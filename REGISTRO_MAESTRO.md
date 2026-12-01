@@ -6914,3 +6914,31 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test tests/`):** **273 de 273 pruebas aprobadas al 100%** (0 fallos, 1,556 aserciones verificadas) en 39 suites, incluyendo 6 pruebas nuevas en `tests/sobrante-edicion-socio.test.ts`.
   - **Transpilación TSX/TS:** Validada sin errores de sintaxis en `canonical-record-payload.ts`, `api/records/route.ts`, `RecordDetail.tsx` y `HomeScreenVT.tsx`.
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.82.md`.
+
+---
+
+### 🧭 40. Saneamiento Oficial de Odómetros Noviembre Unidad 01 (03-Nov a 29-Nov 2026) y Blindaje de Precarga Multi-Dispositivo (v3.61.83)
+* **Fecha:** 2026-11-30
+* **Versión Oficial:** `v3.61.83`
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO AL 100% (278 tests aprobados en 40 suites) Y DESPLEGADO**
+* **Diagnóstico y Causa Raíz del Retroceso del 02/11 al 03/11 y Saltos de Noviembre:**
+  1. El `02/11/2026` se cerró originalmente con `901,490 km` en caché local y BD antes del despliegue del saneamiento `v3.61.69/v3.61.70` (03/11 12:47–13:01 PM Ecuador), el cual corrigió solo hasta el `2026-11-02` (`907,085 km`).
+  2. Se detectó un bug en `src/components/transport/ArqueoGeneralScreen.tsx` (líneas 429–443): al filtrar candidatos devueltos por `/api/records`, exigía igualdad exacta `rConductor === "BUS-01"` en vez de `rConductor.startsWith("BUS-01")`. Como PostgreSQL retorna `"BUS-01 - Nombre Conductor"`, todos los registros del servidor quedaban descartados y cada dispositivo arrancaba desde su propio `localStorage` obsoleto (`901,490`, `895,600`, `899,128`, `903,556`).
+  3. Además, el ordenamiento en `ArqueoGeneralScreen.tsx` y `CargaHistoricaScreen.tsx` desempataba fechas iguales a favor de `localStorage` antes que el valor saneado de PostgreSQL, y en noviembre quedaron registros truncados (`07/11`: `200 km`, `21/11`: `42 km`) además del día `2026-11-10` sin planilla, cerrando el `29/11` en `902,254 km` frente al tacómetro real de **`915,613 km`**.
+* **Cambios Implementados (`v3.61.83`):**
+  1. `src/lib/odometro-calibracion-quincena.ts`:
+     - Adición de `CALIBRACION_NOV_2026_BUS01` (26 jornadas trabajadas del `2026-11-03` al `2026-11-29`, omitiendo `2026-11-10` sin registro), ponderada por Grupo VT desde `907,085 km` (cierre `02/11`) hasta el tacómetro real **`915,613 km`** (cierre `29/11`, delta exacto `+8,528 km`, `~328 km/día`).
+     - Actualización de `getCalibracionParaFecha(fecha)` para cubrir ambas tablas (Oct 15 – Nov 29) y auto-sanear/persistir en PostgreSQL vía `healRecordOdometroQuincena` en `GET /api/records` y `GET /api/records/[id]`.
+  2. `src/app/api/buses/odometro/route.ts`:
+     - Actualización del piso oficial de Unidad 01 a **`915,613 km`** (`2026-11-29`) y consulta por fecha mediante `getCalibracionParaFecha(fechaParam)`.
+  3. `src/components/transport/ArqueoGeneralScreen.tsx` & `src/components/transport/CargaHistoricaScreen.tsx`:
+     - Filtro corregido con `rConductor.startsWith(\`BUS-\${targetDisco}\`)` y consulta aislada `/api/records?limit=90&busId=...`.
+     - Desempate cronológico priorizando el mayor `kmFinal` por fecha y auto-sincronización de `saveBusOdometer` hacia `localStorage` para erradicar retrocesos entre celulares en diciembre.
+  4. `src/components/transport/HomeScreenVT.tsx` & `package.json`:
+     - Actualización de versión a `v3.61.83`.
+  5. `tests/saneamiento-noviembre-bus01.test.ts`:
+     - Nueva suite de 5 pruebas certificando continuidad exacta `907,085 → 915,613`, suma `8,528 km`, saneamiento de registros reales de noviembre y corrección del filtro/ordenamiento en `ArqueoGeneralScreen.tsx`.
+* **Certificación Técnica (`v3.61.83`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **278 de 278 pruebas aprobadas al 100%** (0 fallos, 1,632 aserciones verificadas) en 40 suites.
+  - **Transpilación TSX/TS:** Validada sin errores de sintaxis en los 5 archivos modificados.
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.83.md`.

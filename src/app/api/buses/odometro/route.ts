@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { CALIBRACION_OCT_NOV_2026 } from '@/lib/odometro-calibracion-quincena';
+import { getCalibracionParaFecha } from '@/lib/odometro-calibracion-quincena';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,11 +68,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Calibración oficial para Unidad 01 (Llegada 02-Nov: 907,085 km)
-    if (cleanDisco === '01' && (!kmCalibradoSocio || kmCalibradoSocio < 907085)) {
-      kmCalibradoSocio = 907085;
-      fechaCalibradaSocio = '2026-11-03';
-      motivoCalibradoSocio = 'Calibración oficial VT: 900,853 km (14/10) a 907,085 km (02/11)';
+    // Calibración oficial para Unidad 01 (Llegada 29-Nov: 915,613 km)
+    if (cleanDisco === '01' && (!kmCalibradoSocio || kmCalibradoSocio < 915613)) {
+      kmCalibradoSocio = 915613;
+      fechaCalibradaSocio = '2026-11-29';
+      motivoCalibradoSocio = 'Calibración oficial Noviembre: 907,085 km (02/11) a 915,613 km (29/11)';
     }
 
     // 2. Consultar el último arqueo oficial del ayudante para este bus
@@ -168,10 +168,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Saneamiento de consulta de fecha para Bus 01 en la quincena 15-Oct a 02-Nov
+    // Saneamiento de consulta de fecha para Bus 01 (15-Oct a 29-Nov)
     if (cleanDisco === '01' && fechaParam) {
-      const saneado = CALIBRACION_OCT_NOV_2026.find(c => c.fecha === fechaParam);
-      if (saneado && (!odometroEnFecha || (odometroEnFecha.kmFinal && odometroEnFecha.kmFinal < 900000))) {
+      const saneado = getCalibracionParaFecha(fechaParam);
+      if (saneado && (!odometroEnFecha || (odometroEnFecha.kmFinal && odometroEnFecha.kmFinal !== saneado.kmLlegada))) {
         odometroEnFecha = {
           date: saneado.fecha,
           kmFinal: saneado.kmLlegada,

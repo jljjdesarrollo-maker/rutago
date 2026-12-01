@@ -314,7 +314,13 @@ export function CargaHistoricaScreen({ currentUser, onBack, onSuccess }: CargaHi
         // 1. Enlace Cronológico Anterior (< date): Buscar el cierre más reciente por calendario
         const prevCandidates = busCandidates
           .filter(r => r.date < date && (r.kmFinal || r.km))
-          .sort((a, b) => b.date.localeCompare(a.date));
+          .sort((a, b) => {
+            const dateCmp = b.date.localeCompare(a.date);
+            if (dateCmp !== 0) return dateCmp;
+            const kmA = parseInt(String(a.kmFinal || a.km || '0').replace(/\D/g, ''), 10) || 0;
+            const kmB = parseInt(String(b.kmFinal || b.km || '0').replace(/\D/g, ''), 10) || 0;
+            return kmB - kmA;
+          });
 
         const prev = prevCandidates[0];
         if (prev && !cancelled) {
