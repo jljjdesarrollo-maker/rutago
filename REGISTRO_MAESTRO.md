@@ -7038,3 +7038,47 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test`):** **288 de 288 pruebas aprobadas al 100%** (0 fallos, 1,809 aserciones en 42 archivos), incluyendo prueba dedicada que verifica separación `>= 25pt` entre la alerta roja y el título de la Sección 2, ausencia total de `\d\$` en Página 2 y sello de versión/hora en cada página.
   - **ESLint & Next.js Build:** `eslint` limpio (0 errores/warnings) y `next build` aprobado en `27.9s` (24 rutas).
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.86.md`.
+
+---
+
+### 📊 44. Propuesta y Especificación Técnica: Rediseño Integral del Comparador de Frecuencias con Catálogo Completo VT, Métricas Robustas USD y Recomendador Top 3 (v3.61.87)
+
+* **Fecha:** 2026-12-02
+* **Versión Planificada:** `v3.61.87`
+* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE APROBACIÓN E IMPLEMENTACIÓN)**
+* **Diagnóstico Técnico Confirmado:**
+  1. **Causa raíz de frecuencias faltantes (`src/components/transport/CompareFrequenciesScreen.tsx` & `src/app/api/records/route.ts`):**
+     - `CompareFrequenciesScreen.tsx` (líneas 95–125) poblaba los selectores llamando a `GET /api/records?include=trips` sin `from`, `to` ni `limit`.
+     - `GET /api/records` aplica `const defaultLimit = (from || to) ? 90 : 10;`, devolviendo únicamente los **últimos 10 registros diarios** (`~60 a 66` frecuencias) en lugar del catálogo oficial completo (**96 frecuencias troncales `VT1–VT15`** / **114 totales incluyendo `P1–P3`** en `src/lib/seed-vts.ts`), a pesar de que `/api/reports/compare-frequencies` analiza hasta **6 meses**.
+  2. **Inconsistencia Monetaria (`S/` en vez de `$` USD):**
+     - `CompareFrequenciesScreen.tsx` (líneas 322, 328, 351, 357) y `src/app/api/reports/compare-frequencies/route.ts` (líneas 176–191) seguían imprimiendo `S/` en lugar del estándar institucional USD (`$0,000.00`).
+  3. **Limitaciones Operativas de Análisis:**
+     - Uso exclusivo de promedio simple (vulnerable a feriados atípicos) sin mediana ni rango Mín/Máx.
+     - Salto abrupto de "día exacto (< 5 registros)" a "promedio general (7 días)" sin distinguir **Entre semana (Lun–Jue)** vs **Fin de semana (Vie–Dom)**.
+     - Ausencia de comparación por **Turno VT completo**, selector de ventana temporal (`3M / 6M / 12M`), bloqueo de autocomparación (`freq1 === freq2`) y sugerencia automática de alternativas.
+
+* **Principios de Desarrollo del Registro Maestro Aplicados:**
+  1. **Regla Constitucional de Aislamiento Multi-Tenant (`v3.61.40`):** Cero fallbacks a `BUS-01`; aislamiento estricto por `busId` y `socioId`. Segmentación automática del catálogo por `tipoOperacion` (`TRONCAL_VT` = 96 frecuencias `VT1–VT15`; `ALIMENTADOR_P` = 18 frecuencias `P1–P3`, con conmutador explícito para ver las 114).
+  2. **Optimización SQL sin `photoUrl` (`v3.61.63`):** Todas las consultas Prisma usan `select` explícito sin `photoUrl` y eliminan la descarga redundante de `/api/records?include=trips` (con `expenses`) para poblar los combos.
+  3. **Cero Migraciones SQL:** Sin modificaciones a `prisma/schema.prisma`; compatibilidad 100% con `DailyRecord`, `Trip`, `BusVT`, `Frecuencia` y `VT_DATA`.
+  4. **Estandarización Monetaria USD (`v3.61.84–v3.61.86`):** Uso obligatorio de `formatUSD` (`$0,000.00`, signo `$` siempre a la izquierda), erradicando `S/`.
+  5. **SSOT Backend y Certificación (`v3.61.84–v3.61.86`):** Motor puro compartido en `src/lib/` validado con `bun test`, `eslint` limpio y `next build` antes de liberar la implementación.
+  6. **Protocolo de Seguridad y Continuidad:** Prohibido almacenar tokens PAT en código o configuración Git; documentación continua en `REGISTRO_MAESTRO.md`.
+
+* **Cambios Planificados (`v3.61.87`):**
+  1. **`src/lib/compare-frequencies-engine.ts` (Nuevo módulo puro SSOT):**
+     - Generador de catálogo oficial desde `VT_DATA` (18 VTs, 114 frecuencias únicas) etiquetado como `[VT#] HH:MM Origen → Destino` y filtrado por `TRONCAL_VT` (96) / `ALIMENTADOR_P` (18) / `TODOS` (114).
+     - Cálculo determinista de estadísticas robustas: `count`, `countByDay`, `countBySegment` (`LUN_JUE` vs `VIE_DOM`), `avgEfectivo`, `medianEfectivo`, `minEfectivo`, `maxEfectivo` (por día, segmento y general).
+     - Jerarquía de recomendación en 3 niveles: Día exacto (`>= 5` reg.) → Segmento Lun–Jue / Vie–Dom (`>= 3` reg.) → General del período.
+     - Soporte dual: `compareMode = "frecuencia" | "vt"` (comparación individual o por Turno VT completo) y motor de **Top 3 Alternativas Recomendadas** (mismo sentido o franja horaria cercana `±120 min`).
+     - Formateo monetario 100% USD vía `formatUSD`.
+  2. **`src/app/api/reports/compare-frequencies/route.ts`:**
+     - Soporte de `action=catalog` (retorna en 1 consulta ligera sin `photoUrl` las 96/114 frecuencias oficiales con su conteo histórico real `recordsCount` por unidad y ventana `months=3|6|12`).
+     - Soporte de `compareMode=frecuencia|vt`, `months=3|6|12` y entrega de mediana, rango mín/máx, segmento semanal, Top 3 recomendaciones y textos recomendados en USD (`$`).
+     - Preservación íntegra del aislamiento multi-tenant (`cleanBusNum`, `effectiveSocioId`).
+  3. **`src/components/transport/CompareFrequenciesScreen.tsx`:**
+     - Carga del catálogo completo agrupado por VT con conteo previo (`[VT07] 06:25 Loja → Vilcabamba • 18 reg.`) y toggle para incluir alimentadores `P1–P3`.
+     - Conmutadores táctiles de período (`3M | 6M | 12M`) y modo (`Por Frecuencia | Por Turno VT`), más bloqueo de autocomparación (`freq1 !== freq2`).
+     - Tarjetas comparativas en USD (`$`) con Promedio, Mediana, Mínimo/Máximo y segmento semanal, más panel interactivo **Top 3 Alternativas Recomendadas** con selección en 1 toque.
+  4. **`tests/compare-frequencies-v36187.test.ts`, `package.json` & `src/components/transport/HomeScreenVT.tsx` (en fase de implementación):**
+     - Suite unitaria certificando las 96 troncales / 114 totales, aislamiento multi-tenant, jerarquía Día → Segmento → General, mediana/mín/máx, modo VT, Top 3 y cero ocurrencias de `S/`.
