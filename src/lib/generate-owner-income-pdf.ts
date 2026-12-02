@@ -94,6 +94,20 @@ function truncateText(str: string, maxLen: number): string {
   return `${str.slice(0, Math.max(0, maxLen - 1))}…`;
 }
 
+function fitTextToWidth(
+  doc: import('jspdf').jsPDF,
+  str: string,
+  maxWidthMm: number
+): string {
+  if (!str) return '';
+  if (doc.getTextWidth(str) <= maxWidthMm) return str;
+  let cut = str.length;
+  while (cut > 1 && doc.getTextWidth(`${str.slice(0, cut)}...`) > maxWidthMm) {
+    cut -= 1;
+  }
+  return `${str.slice(0, Math.max(1, cut))}...`;
+}
+
 function roundDiffDisplay(v: number): number {
   const r = Math.round((Number(v) || 0) * 100) / 100;
   return Object.is(r, -0) ? 0 : r;
@@ -144,6 +158,7 @@ function buildFallbackStatementFromData(
       kilometrosRecorridos: km,
       ingresoPorKm: km > 0 ? ing / km : 0,
       dieselPorKm: km > 0 ? diesel / km : 0,
+      kmPorDolarDiesel: diesel > 0 ? km / diesel : 0,
       ingresoPorFrecuencia: frecReal > 0 ? ing / frecReal : 0,
       ingresoPorDiaLaborado: 0,
     },
@@ -217,6 +232,18 @@ function buildFallbackStatementFromData(
       entregaAyudante: entAyu,
       totalEntregado: totalEnt,
       kmRecorridos: km,
+    },
+    anomaliasControl: {
+      diasFaltantes: [],
+      kmCeroDias: [],
+      kmAtipicosDias: [],
+      frecCeroDias: [],
+      promedioKmDiario: 0,
+      rendimientoKmPorDolarDiesel: diesel > 0 ? km / diesel : 0,
+      gastoAltoDias: [],
+      sinEntregaCompaniaDias: [],
+      totalAlertas: 0,
+      resumenAlertas: [],
     },
   };
 }
@@ -315,9 +342,11 @@ export async function buildOwnerIncomeStatementDocument(
   doc.text('1. AUDITORÍA OPERATIVA Y KPIs DE RENDIMIENTO', margin, y);
   y += 3.5;
 
-  const gap = 2.5;
-  const cardW = (contentWidth - gap * 3) / 4;
-  const cardH = 11.2;
+  const gap = 3.2;
+  const cardW = (contentWidth - gap * 3) / 4; // 44.1mm
+  const cardH = 13.4;
+  const cardPadX = 2.8;
+  const cardInnerW = cardW - cardPadX * 2;
 
   const auditOk = op.diasFaltantes === 0 && op.diasEsperados > 0;
   const auditColor: RGBTuple = auditOk ? COLOR_EMERALD : op.diasRegistrados > 0 ? COLOR_AMBER : COLOR_ROSE;
@@ -335,21 +364,29 @@ export async function buildOwnerIncomeStatementDocument(
     valColor: RGBTuple
   ) => {
     setFillRGB(COLOR_BG_CARD);
-    doc.roundedRect(x, cy, cardW, cardH, 1.5, 1.5, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6);
-    setTextRGB(COLOR_MUTED);
-    doc.text(label, x + 2.3, cy + 3.4);
+    setDrawRGB([230, 234, 240]);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(x, cy, cardW, cardH, 1.6, 1.6, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
+    doc.setFontSize(5.7);
+    setTextRGB(COLOR_MUTED);
+    doc.text(fitTextToWidth(doc, label, cardInnerW), x + cardPadX, cy + 3.8);
+
+    doc.setFont('helvetica', 'bold');
+    let valFontSize = 8.8;
+    doc.setFontSize(valFontSize);
+    while (valFontSize > 6.8 && doc.getTextWidth(value) > cardInnerW) {
+      valFontSize -= 0.4;
+      doc.setFontSize(valFontSize);
+    }
     setTextRGB(valColor);
-    doc.text(value, x + 2.3, cy + 7.6);
+    doc.text(value, x + cardPadX, cy + 8.3);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(5.8);
+    doc.setFontSize(5.5);
     setTextRGB(COLOR_DARK);
-    doc.text(sub, x + 2.3, cy + 10.2);
+    doc.text(fitTextToWidth(doc, sub, cardInnerW), x + cardPadX, cy + 11.7);
   };
 
   // Fila 1 de KPIs (Auditoría y Frecuencias)
@@ -357,7 +394,7 @@ export async function buildOwnerIncomeStatementDocument(
     op.diasEsperados > 0 ? `${op.diasRegistrados} / ${op.diasEsperados}` : `${op.diasRegistrados}`;
   const diasSub =
     op.diasFaltantes > 0
-      ? `Faltan ${op.diasFaltantes} día(s) • ${op.registrosEncontrados} planillas`
+      ? `Faltan ${op.diasFaltantes} día(s) | ${op.registrosEncontrados} planillas`
       : `Cobertura completa (${op.registrosEncontrados} planillas)`;
 
   drawKpiCard(margin, y, 'DÍAS ESPERADOS / REG.', diasLabel, diasSub, auditColor);
@@ -385,7 +422,7 @@ export async function buildOwnerIncomeStatementDocument(
     'Fletes / Turnos adicionales',
     COLOR_AMBER
   );
-  y += cardH + 2;
+  y += cardH + 2.6;
 
   // Fila 2 de KPIs (Eficiencia Física)
   drawKpiCard(
@@ -420,29 +457,56 @@ export async function buildOwnerIncomeStatementDocument(
     `Base: ${op.diasRegistrados} días con caja`,
     COLOR_EMERALD
   );
-  y += cardH + 2;
+  y += cardH + 2.4;
 
-  // Alerta visual si falta algún día en el mes
+  // Alerta visual si falta algún día o si hay día con producción/km > 0 y 0 frecuencias (ej. 25/11/2026)
+  const frecCeroAlertRows = (stmt.anexoDiario || []).filter(
+    (r) => r.tieneRegistro && r.produccionBruta > 0 && r.frecRealizadas === 0
+  );
   if (op.diasFaltantes > 0) {
     const missingDatesFmt = op.missingDates.map(formatDateDMY).join(', ');
     setFillRGB(COLOR_AMBER_BG);
     setDrawRGB(COLOR_AMBER);
     doc.setLineWidth(0.3);
-    doc.roundedRect(margin, y, contentWidth, 5.8, 1, 1, 'FD');
+    doc.roundedRect(margin, y, contentWidth, 5.4, 1, 1, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.6);
+    doc.setFontSize(6.5);
     setTextRGB(COLOR_AMBER);
     doc.text(
-      truncateText(
+      fitTextToWidth(
+        doc,
         `Atención: ${op.diasFaltantes} fecha(s) sin registro de caja: ${missingDatesFmt}`,
-        118
+        contentWidth - 5
       ),
       margin + 2.5,
-      y + 3.9
+      y + 3.7
     );
-    y += 7.3;
-  } else {
-    y += 1.8;
+    y += 6.6;
+  }
+  if (frecCeroAlertRows.length > 0) {
+    const frecCeroTexto = frecCeroAlertRows
+      .map((r) => `${formatDateDMY(r.fecha)} (${formatUSD(r.produccionBruta)}, ${formatKmNumber(r.kmRecorridos)} km, 0 frec.)`)
+      .join('; ');
+    setFillRGB([254, 242, 242]);
+    setDrawRGB(COLOR_ROSE);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(margin, y, contentWidth, 5.4, 1, 1, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.4);
+    setTextRGB(COLOR_ROSE);
+    doc.text(
+      fitTextToWidth(
+        doc,
+        `Revisión operativa: Producción y Km registrados con 0 frecuencias en ${frecCeroTexto}`,
+        contentWidth - 5
+      ),
+      margin + 2.5,
+      y + 3.7
+    );
+    y += 6.6;
+  }
+  if (op.diasFaltantes === 0 && frecCeroAlertRows.length === 0) {
+    y += 1.2;
   }
 
   // --- BLOQUE 2: ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA DEL SOCIO ---
@@ -732,45 +796,65 @@ export async function buildOwnerIncomeStatementDocument(
   y += 7;
 
   // 4B. Tabla Gastos Directos del Socio (8 Categorías + Detalle/Fecha/Comprobante)
+  // Geometria estricta por columnas dentro de contentWidth = 186mm:
+  // Col0 Categoria [0..50] | Col1 Cant [50..61] | Col2 Costo [61..82] | Col3 Pagado [82..103] | Col4 Deuda [103..124] | Gutter 5mm | Col5 Detalle [129..186]
+  const expCols = {
+    catX: margin + 2,
+    catMaxW: 47,
+    cantCenterX: margin + 55.5,
+    totalRightX: margin + 81,
+    paidRightX: margin + 102,
+    debtRightX: margin + 123,
+    detailX: margin + 129,
+    detailMaxW: contentWidth - 131, // 55mm
+    dividers: [margin + 50, margin + 61, margin + 82, margin + 103, margin + 125],
+  };
+
   setFillRGB(COLOR_PRIMARY);
   doc.rect(margin, y, contentWidth, 5.2, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.text('Categoría (8 Rubros del Socio)', margin + 2.5, y + 3.6);
-  doc.text('Cant.', margin + 61, y + 3.6, { align: 'center' });
-  doc.text('Costo Total', margin + 84, y + 3.6, { align: 'right' });
-  doc.text('Pagado', margin + 106, y + 3.6, { align: 'right' });
-  doc.text('Saldo Deuda', margin + 128, y + 3.6, { align: 'right' });
-  doc.text('Detalle / Fecha / Comprobante', margin + 131, y + 3.6);
+  doc.setFontSize(6.8);
+  doc.text('Categoría (8 Rubros del Socio)', expCols.catX, y + 3.6);
+  doc.text('Cant.', expCols.cantCenterX, y + 3.6, { align: 'center' });
+  doc.text('Costo Total', expCols.totalRightX, y + 3.6, { align: 'right' });
+  doc.text('Pagado', expCols.paidRightX, y + 3.6, { align: 'right' });
+  doc.text('Saldo Deuda', expCols.debtRightX, y + 3.6, { align: 'right' });
+  doc.text('Detalle / Fecha / Comprobante', expCols.detailX, y + 3.6);
   y += 5.2;
 
   const extraNotasDetalle: string[] = [];
+  const row4BH = 4.4;
 
   socioExp.categories.forEach((cat, i) => {
     if (i % 2 === 1) {
       setFillRGB(COLOR_BG_ROW);
-      doc.rect(margin, y, contentWidth, 4.4, 'F');
+      doc.rect(margin, y, contentWidth, row4BH, 'F');
     }
 
     const hasMovement = cat.totalAmount > 0 || cat.count > 0;
     doc.setFont('helvetica', hasMovement ? 'bold' : 'normal');
-    doc.setFontSize(6.7);
+    doc.setFontSize(6.6);
     setTextRGB(hasMovement ? COLOR_DARK : COLOR_MUTED);
-    doc.text(truncateText(cat.name, 31), margin + 2.5, y + 3.1);
-    doc.text(cat.count.toString(), margin + 61, y + 3.1, { align: 'center' });
-    doc.text(formatUSD(cat.totalAmount), margin + 84, y + 3.1, { align: 'right' });
-    doc.text(formatUSD(cat.paidAmount), margin + 106, y + 3.1, { align: 'right' });
+    doc.text(fitTextToWidth(doc, cat.name, expCols.catMaxW), expCols.catX, y + 3.1);
+
+    doc.setFont('helvetica', hasMovement ? 'bold' : 'normal');
+    doc.text(cat.count.toString(), expCols.cantCenterX, y + 3.1, { align: 'center' });
+    doc.text(formatUSD(cat.totalAmount), expCols.totalRightX, y + 3.1, { align: 'right' });
+    doc.text(formatUSD(cat.paidAmount), expCols.paidRightX, y + 3.1, { align: 'right' });
 
     if (cat.pendingBalance > 0) {
       setTextRGB(COLOR_ROSE);
       doc.setFont('helvetica', 'bold');
+    } else {
+      setTextRGB(hasMovement ? COLOR_DARK : COLOR_MUTED);
+      doc.setFont('helvetica', 'normal');
     }
-    doc.text(formatUSD(cat.pendingBalance), margin + 128, y + 3.1, { align: 'right' });
+    doc.text(formatUSD(cat.pendingBalance), expCols.debtRightX, y + 3.1, { align: 'right' });
 
-    // Detalle / Fecha / Comprobante para rubros con movimiento > $0
+    // Detalle / Fecha / Comprobante estrictamente en su columna
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.1);
+    doc.setFontSize(6.0);
     setTextRGB(hasMovement ? COLOR_DARK : COLOR_MUTED);
     if (hasMovement) {
       const detList = cat.detalles || [];
@@ -789,42 +873,48 @@ export async function buildOwnerIncomeStatementDocument(
           });
         }
       }
-      doc.text(truncateText(detailStr, 42), margin + 131, y + 3.1);
+      doc.text(fitTextToWidth(doc, detailStr, expCols.detailMaxW), expCols.detailX, y + 3.1);
     } else {
-      doc.text('Sin movimiento en el período', margin + 131, y + 3.1);
+      doc.text('Sin movimiento en el periodo', expCols.detailX, y + 3.1);
     }
 
+    // Divisores sutiles de celda para evitar fusion visual entre Saldo Deuda y Detalle
+    doc.setDrawColor(232, 235, 240);
+    doc.setLineWidth(0.12);
+    expCols.dividers.forEach((dx) => {
+      doc.line(dx, y, dx, y + row4BH);
+    });
     setDrawRGB(COLOR_LINE);
     doc.setLineWidth(0.15);
-    doc.line(margin, y + 4.4, margin + contentWidth, y + 4.4);
-    y += 4.4;
+    doc.line(margin, y + row4BH, margin + contentWidth, y + row4BH);
+    y += row4BH;
   });
 
   // Fila Total Gastos Socio
   doc.setFillColor(232, 234, 237);
   doc.rect(margin, y, contentWidth, 5, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
+  doc.setFontSize(6.8);
   setTextRGB(COLOR_DARK);
-  doc.text('TOTAL GASTOS DEL SOCIO', margin + 2.5, y + 3.5);
-  doc.text(socioExp.cantidadMovimientos.toString(), margin + 61, y + 3.5, { align: 'center' });
-  doc.text(formatUSD(socioExp.totalGastosSocio), margin + 84, y + 3.5, { align: 'right' });
-  doc.text(formatUSD(socioExp.totalPagadoEfectivoTransf), margin + 106, y + 3.5, {
+  doc.text('TOTAL GASTOS DEL SOCIO', expCols.catX, y + 3.5);
+  doc.text(socioExp.cantidadMovimientos.toString(), expCols.cantCenterX, y + 3.5, { align: 'center' });
+  doc.text(formatUSD(socioExp.totalGastosSocio), expCols.totalRightX, y + 3.5, { align: 'right' });
+  doc.text(formatUSD(socioExp.totalPagadoEfectivoTransf), expCols.paidRightX, y + 3.5, {
     align: 'right',
   });
   setTextRGB(socioExp.totalDeudasTalleresPendientes > 0 ? COLOR_ROSE : COLOR_DARK);
-  doc.text(formatUSD(socioExp.totalDeudasTalleresPendientes), margin + 128, y + 3.5, {
+  doc.text(formatUSD(socioExp.totalDeudasTalleresPendientes), expCols.debtRightX, y + 3.5, {
     align: 'right',
   });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.2);
+  doc.setFontSize(6.0);
   setTextRGB(COLOR_MUTED);
   doc.text(
     socioExp.totalDeudasTalleresPendientes > 0 ? 'Con saldo pendiente taller' : 'Liquidado 100%',
-    margin + 131,
+    expCols.detailX,
     y + 3.5
   );
-  y += 6.5;
+  y += 6.2;
 
   if (extraNotasDetalle.length > 0 && y < pageHeight - 28) {
     doc.setFont('helvetica', 'bold');
@@ -896,8 +986,8 @@ export async function buildOwnerIncomeStatementDocument(
   y2 += 3.5;
 
   // Columnas: Fecha | Frec. | Prod. Bruta | Egresos Ruta | Ent. Compañía | Ent. Ayudante | Total Entregado | Km Recorridos
-  // Ancho total = 186mm
-  const colWidths = [21, 14, 26, 26, 26, 26, 27, 20]; // sum = 186
+  // Ancho total = 186mm con separadores verticales y padding de 2.4mm para evitar solapamiento del signo "$"
+  const colWidths = [22, 16, 25, 25, 25, 25, 27, 21]; // sum = 186
   const colHeaders = [
     'Fecha',
     'Frec.',
@@ -924,13 +1014,13 @@ export async function buildOwnerIncomeStatementDocument(
     doc.rect(margin, ry, contentWidth, 6, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.8);
+    doc.setFontSize(6.6);
     let cx = margin;
     colHeaders.forEach((h, i) => {
       const align = colAligns[i];
       const tx =
         align === 'right'
-          ? cx + colWidths[i] - 2
+          ? cx + colWidths[i] - 2.4
           : align === 'center'
             ? cx + colWidths[i] / 2
             : cx + 2;
@@ -943,20 +1033,21 @@ export async function buildOwnerIncomeStatementDocument(
   y2 = drawTimelineHeader(y2);
 
   const timeline: DailyTimelineRow[] = stmt.anexoDiario || [];
-  const rowH = 5.4;
+  const rowH = 5.3;
+  const frecCeroNotes: string[] = [];
 
   timeline.forEach((row, idx) => {
     if (!row.tieneRegistro) {
       setFillRGB(COLOR_AMBER_BG);
       doc.rect(margin, y2, contentWidth, rowH, 'F');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.6);
+      doc.setFontSize(6.5);
       setTextRGB(COLOR_AMBER);
-      doc.text(formatDateDMY(row.fecha), margin + 2, y2 + 3.7);
+      doc.text(formatDateDMY(row.fecha), margin + 2, y2 + 3.6);
       doc.text(
         row.mensajeAuditor || 'SIN REGISTRO DE CAJA / PENDIENTE DE AUDITORÍA',
         margin + colWidths[0] + (contentWidth - colWidths[0]) / 2,
-        y2 + 3.7,
+        y2 + 3.6,
         { align: 'center' }
       );
       setDrawRGB(COLOR_LINE);
@@ -966,14 +1057,21 @@ export async function buildOwnerIncomeStatementDocument(
       return;
     }
 
-    if (idx % 2 === 1) {
+    const isFrecCeroWarning = row.produccionBruta > 0 && row.frecRealizadas === 0;
+    if (isFrecCeroWarning) {
+      frecCeroNotes.push(
+        `${formatDateDMY(row.fecha)} (${formatUSD(row.produccionBruta)} y ${formatKmNumber(row.kmRecorridos)} km con 0 frec.)`
+      );
+      doc.setFillColor(254, 242, 242);
+      doc.rect(margin, y2, contentWidth, rowH, 'F');
+    } else if (idx % 2 === 1) {
       setFillRGB(COLOR_BG_ROW);
       doc.rect(margin, y2, contentWidth, rowH, 'F');
     }
 
     const vals = [
       formatDateDMY(row.fecha),
-      row.frecRealizadas.toString(),
+      isFrecCeroWarning ? '0 (!)' : row.frecRealizadas.toString(),
       formatUSD(row.produccionBruta),
       formatUSD(row.egresosRuta),
       formatUSD(row.entregaCompania),
@@ -982,21 +1080,32 @@ export async function buildOwnerIncomeStatementDocument(
       formatKmNumber(row.kmRecorridos),
     ];
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.7);
-    setTextRGB(COLOR_DARK);
+    doc.setFontSize(6.5);
     let cx = margin;
     vals.forEach((val, i) => {
       const align = colAligns[i];
-      if (i === 6) doc.setFont('helvetica', 'bold');
-      else doc.setFont('helvetica', 'normal');
+      if (i === 1 && isFrecCeroWarning) {
+        doc.setFont('helvetica', 'bold');
+        setTextRGB(COLOR_ROSE);
+      } else if (i === 6) {
+        doc.setFont('helvetica', 'bold');
+        setTextRGB(COLOR_DARK);
+      } else {
+        doc.setFont('helvetica', 'normal');
+        setTextRGB(COLOR_DARK);
+      }
       const tx =
         align === 'right'
-          ? cx + colWidths[i] - 2
+          ? cx + colWidths[i] - 2.4
           : align === 'center'
             ? cx + colWidths[i] / 2
             : cx + 2;
-      doc.text(val, tx, y2 + 3.7, { align });
+      doc.text(val, tx, y2 + 3.6, { align });
+      if (i < vals.length - 1) {
+        doc.setDrawColor(232, 235, 240);
+        doc.setLineWidth(0.1);
+        doc.line(cx + colWidths[i], y2, cx + colWidths[i], y2 + rowH);
+      }
       cx += colWidths[i];
     });
 
@@ -1009,10 +1118,10 @@ export async function buildOwnerIncomeStatementDocument(
   // Fila final de TOTALES (cuadra exactamente con Página 1)
   const tot = stmt.totalesAnexo;
   setFillRGB(COLOR_PRIMARY);
-  doc.rect(margin, y2, contentWidth, 6.4, 'F');
+  doc.rect(margin, y2, contentWidth, 6.2, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
+  doc.setFontSize(6.8);
 
   const totVals = [
     'TOTALES',
@@ -1030,14 +1139,36 @@ export async function buildOwnerIncomeStatementDocument(
     const align = colAligns[i];
     const tx =
       align === 'right'
-        ? txPos + colWidths[i] - 2
+        ? txPos + colWidths[i] - 2.4
         : align === 'center'
           ? txPos + colWidths[i] / 2
           : txPos + 2;
-    doc.text(val, tx, y2 + 4.3, { align });
+    doc.text(val, tx, y2 + 4.2, { align });
     txPos += colWidths[i];
   });
-  y2 += 9.5;
+  y2 += 7.5;
+
+  if (frecCeroNotes.length > 0) {
+    setFillRGB([254, 242, 242]);
+    setDrawRGB(COLOR_ROSE);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(margin, y2, contentWidth, 5.2, 1, 1, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.3);
+    setTextRGB(COLOR_ROSE);
+    doc.text(
+      fitTextToWidth(
+        doc,
+        `(*) Revisión operativa — Producción > $0 y Km > 0 con 0 frecuencias: ${frecCeroNotes.join('; ')}`,
+        contentWidth - 5
+      ),
+      margin + 2.5,
+      y2 + 3.5
+    );
+    y2 += 6.5;
+  } else {
+    y2 += 1.5;
+  }
 
   // Resumen de consistencia al pie del anexo
   setFillRGB(COLOR_BG_CARD);

@@ -15,6 +15,7 @@ import { useToast } from '@/hooks/use-toast';
 import { type UserSession } from '@/components/transport/types';
 import { getAllBuses, getActiveBusId, type BusItem } from '@/lib/fleet-storage';
 import { ReporteSocioCalendarioModal } from '@/components/socio/ReporteSocioCalendarioModal';
+import { formatUSD } from '@/lib/monthly-audit-statement';
 
 type ReportType = 'diario' | 'semanal' | 'mensual' | 'conductor' | 'rango' | 'caja-comun';
 
@@ -249,7 +250,7 @@ export function ReportsScreen({ onBack, currentUser, activeBusId: propActiveBusI
 
       // Generate PDF
       const { generateReportPDF } = await import('@/lib/generate-report-pdf');
-      const blob = await generateReportPDF(data);
+      const blob = await generateReportPDF({ ...data, busId: selectedBusId });
 
       // Download
       const url = URL.createObjectURL(blob);
@@ -320,7 +321,7 @@ export function ReportsScreen({ onBack, currentUser, activeBusId: propActiveBusI
       }
 
       const { generateExecutiveReportXLS } = await import("@/lib/generate-report-xls");
-      await generateExecutiveReportXLS(dataToUse);
+      await generateExecutiveReportXLS({ ...dataToUse, busId: selectedBusId });
       toast({ title: "Excel generado", description: "Archivo .xlsx descargado exitosamente." });
     } catch (err) {
       console.error("Error exporting XLS:", err);
@@ -1043,13 +1044,65 @@ export function ReportsScreen({ onBack, currentUser, activeBusId: propActiveBusI
                     <p className="text-[9px] text-gray-400">{t.km.toFixed(0)} km recorridos en {t.daysWorked} días</p>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#F8F9FA] border border-gray-100">
-                    <p className="text-[10px] font-medium text-gray-500">% Diésel Promedio</p>
+                    <p className="text-[10px] font-medium text-gray-500">% Diésel s/ Prod.</p>
                     <p className={`text-base font-bold ${pctDiesel <= 35 ? 'text-emerald-700' : pctDiesel <= 42 ? 'text-amber-600' : 'text-red-600'}`}>
                       {pctDiesel.toFixed(1)}%
                     </p>
-                    <p className="text-[9px] text-gray-400">Gasto total: $ {(t.dieselGasto || 0).toFixed(0)}</p>
+                    <p className="text-[9px] text-gray-400">
+                      {formatUSD(t.dieselGasto || 0)} · {(t.kmPorDolarDiesel ?? 0).toFixed(2)} km/$
+                    </p>
                   </div>
                 </div>
+
+                {/* Frecuencias SSOT */}
+                <div className="p-2.5 rounded-xl bg-[#F8F9FA] border border-gray-100 flex items-center justify-between text-[11px]">
+                  <span className="text-gray-600 font-medium">
+                    Frecuencias: <strong className="text-[#3A3A3A]">{t.frecRealizadas ?? 0}/{t.frecProgramadas ?? 0}</strong> ({((t.cumplimiento ?? 0) * 100).toFixed(1)}%)
+                  </span>
+                  <span className="text-[10px] text-gray-500">
+                    NR: <strong>{t.frecNoRealizadas ?? 0}</strong> · Esp: <strong>{t.frecIngresoEspecial ?? 0}</strong>
+                  </span>
+                </div>
+
+                {/* Alertas Automáticas de Auditoría */}
+                {(() => {
+                  const anom = previewData.anomaliasControl || t.anomaliasControl || previewData.estadoResultadosIntegral?.anomaliasControl;
+                  if (!anom) return null;
+                  if (anom.totalAlertas === 0) {
+                    return (
+                      <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[10px] text-emerald-800 font-semibold flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Auditoría limpia: sin anomalías de odómetro, gastos o caja en el período.</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
+                          Alertas de Auditoría ({anom.totalAlertas})
+                        </span>
+                        <span className="text-[9px] font-semibold text-amber-800">
+                          {Number(anom.rendimientoKmPorDolarDiesel || 0).toFixed(2)} km/$ Diésel
+                        </span>
+                      </div>
+                      <div className="space-y-1 max-h-28 overflow-y-auto">
+                        {(anom.resumenAlertas || []).slice(0, 6).map((a: any, idx: number) => (
+                          <div key={idx} className="text-[10px] text-amber-950 bg-white/80 rounded-lg px-2 py-1 border border-amber-200/60 flex items-center justify-between gap-2">
+                            <span className="font-bold shrink-0">{a.fecha} · {a.etiqueta}</span>
+                            <span className="text-gray-600 truncate">{a.detalle}</span>
+                          </div>
+                        ))}
+                        {(anom.resumenAlertas || []).length > 6 && (
+                          <p className="text-[9px] text-amber-800 italic">
+                            + {(anom.resumenAlertas || []).length - 6} alerta(s) adicionales incluidas en el PDF/Excel.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Distribución de Producción (Fase 4: Insights) */}
                 {t.production > 0 && (

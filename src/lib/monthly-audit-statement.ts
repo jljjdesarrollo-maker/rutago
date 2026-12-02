@@ -1,8 +1,9 @@
-import { OWNER_EXPENSE_CATEGORIES } from '@/types/expenses';
+import { OWNER_EXPENSE_CATEGORIES } from '../types/expenses';
 
 export interface MonthlyStatementTripInput {
   tipo?: string | null;
   income?: number | null;
+  cajaComunMonto?: number | null;
   motivo?: string | null;
   notaEspecial?: string | null;
 }
@@ -68,6 +69,22 @@ export interface OwnerExpenseCategoryAudit {
   detalles: OwnerExpenseDetailItem[];
 }
 
+export type ControlAlertTag =
+  | 'OK'
+  | 'SIN CAJA'
+  | 'KM = 0'
+  | 'KM ATÍPICO'
+  | 'FREC = 0'
+  | 'GASTO ALTO'
+  | 'SIN ENT. CÍA';
+
+export interface ControlAnomalyItem {
+  fecha: string;
+  tipo: 'SIN_CAJA' | 'KM_CERO' | 'KM_ATIPICO' | 'FREC_CERO' | 'GASTO_ALTO' | 'SIN_ENT_CIA';
+  etiqueta: ControlAlertTag;
+  detalle: string;
+}
+
 export interface DailyTimelineRow {
   fecha: string;
   tieneRegistro: boolean;
@@ -78,12 +95,17 @@ export interface DailyTimelineRow {
   frecIngresoEspecial: number;
   produccionBruta: number;
   gastosCarretera: number;
+  dieselDia: number;
   tickets: number;
   egresosRuta: number;
   entregaCompania: number;
   entregaAyudante: number;
   totalEntregado: number;
   kmRecorridos: number;
+  ingresoPorKm: number;
+  pctEgresos: number;
+  alertas: ControlAlertTag[];
+  estadoAlerta: string;
   mensajeAuditor?: string;
 }
 
@@ -108,6 +130,7 @@ export interface MonthlyAuditStatementPayload {
     kilometrosRecorridos: number;
     ingresoPorKm: number;
     dieselPorKm: number;
+    kmPorDolarDiesel: number;
     ingresoPorFrecuencia: number;
     ingresoPorDiaLaborado: number;
   };
@@ -169,6 +192,36 @@ export interface MonthlyAuditStatementPayload {
     totalEntregado: number;
     kmRecorridos: number;
   };
+  anomaliasControl: {
+    diasFaltantes: string[];
+    kmCeroDias: Array<{ fecha: string; produccionBruta: number }>;
+    kmAtipicosDias: Array<{
+      fecha: string;
+      kmRecorridos: number;
+      promedioKm: number;
+      tipoDesviacion: 'BAJO' | 'ALTO';
+    }>;
+    frecCeroDias: Array<{
+      fecha: string;
+      produccionBruta: number;
+      kmRecorridos: number;
+    }>;
+    promedioKmDiario: number;
+    rendimientoKmPorDolarDiesel: number;
+    gastoAltoDias: Array<{
+      fecha: string;
+      produccionBruta: number;
+      egresosRuta: number;
+      pctEgresos: number;
+    }>;
+    sinEntregaCompaniaDias: Array<{
+      fecha: string;
+      produccionBruta: number;
+      cajaComun: number;
+    }>;
+    totalAlertas: number;
+    resumenAlertas: ControlAnomalyItem[];
+  };
 }
 
 export function roundCurrency2(value: number): number {
@@ -176,16 +229,19 @@ export function roundCurrency2(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+const USD_FORMATTER = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export function formatUSD(val: number, opts?: { signed?: boolean }): string {
   const num = Number(val) || 0;
   const rounded = roundCurrency2(num);
-  const absFormatted = new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Math.abs(rounded));
-  if (rounded < 0) return `-$${absFormatted}`;
-  if (opts?.signed && rounded > 0) return `+$${absFormatted}`;
-  return `$${absFormatted}`;
+  if (rounded < 0) return `-${USD_FORMATTER.format(Math.abs(rounded))}`;
+  if (opts?.signed && rounded > 0) return `+${USD_FORMATTER.format(rounded)}`;
+  return USD_FORMATTER.format(rounded);
 }
 
 export function formatMonthNameES(ym: string): string {
@@ -296,6 +352,7 @@ export function buildMonthlyAuditStatement(
 
   const missingDates: string[] = [];
   const anexoDiario: DailyTimelineRow[] = [];
+  const dayCajaComunMap = new Map<string, number>();
 
   const datesToIterate = allDates.length > 0 ? allDates : Array.from(byDate.keys()).sort();
 
@@ -313,12 +370,17 @@ export function buildMonthlyAuditStatement(
         frecIngresoEspecial: 0,
         produccionBruta: 0,
         gastosCarretera: 0,
+        dieselDia: 0,
         tickets: 0,
         egresosRuta: 0,
         entregaCompania: 0,
         entregaAyudante: 0,
         totalEntregado: 0,
         kmRecorridos: 0,
+        ingresoPorKm: 0,
+        pctEgresos: 0,
+        alertas: ['SIN CAJA'],
+        estadoAlerta: 'SIN CAJA',
         mensajeAuditor: 'SIN REGISTRO DE CAJA / PENDIENTE DE AUDITORÍA',
       });
       continue;
@@ -372,6 +434,7 @@ export function buildMonthlyAuditStatement(
     totalFrecNoRealizadas += dayFrecNoReal;
     totalFrecEspeciales += dayFrecEsp;
 
+    dayCajaComunMap.set(date, dayCC);
     anexoDiario.push({
       fecha: date,
       tieneRegistro: true,
@@ -382,12 +445,17 @@ export function buildMonthlyAuditStatement(
       frecIngresoEspecial: dayFrecEsp,
       produccionBruta: dayProd,
       gastosCarretera: dayGastos,
+      dieselDia: dayDiesel,
       tickets: dayTickets,
       egresosRuta: dayEgresos,
       entregaCompania: dayEntCia,
       entregaAyudante: dayEntAyu,
       totalEntregado: dayTotalEnt,
       kmRecorridos: dayKm,
+      ingresoPorKm: dayKm > 0 ? dayProd / dayKm : 0,
+      pctEgresos: dayProd > 0 ? (dayEgresos / dayProd) * 100 : 0,
+      alertas: ['OK'],
+      estadoAlerta: 'OK',
     });
   }
 
@@ -409,6 +477,134 @@ export function buildMonthlyAuditStatement(
     totalFrecProgramadas > 0 ? (totalFrecRealizadas / totalFrecProgramadas) * 100 : 0;
   const ingresoPorKm = totalKm > 0 ? totalProduction / totalKm : 0;
   const dieselPorKm = totalKm > 0 ? totalDiesel / totalKm : 0;
+  const kmPorDolarDiesel = totalDiesel > 0 ? totalKm / totalDiesel : 0;
+
+  // Detección automática de anomalías operativas y financieras por día
+  const diasConKmPositivo = anexoDiario.filter((r) => r.tieneRegistro && r.kmRecorridos > 0);
+  const promedioKmDiario =
+    diasConKmPositivo.length > 0 ? totalKm / diasConKmPositivo.length : 0;
+
+  const kmCeroDias: Array<{ fecha: string; produccionBruta: number }> = [];
+  const kmAtipicosDias: Array<{
+    fecha: string;
+    kmRecorridos: number;
+    promedioKm: number;
+    tipoDesviacion: 'BAJO' | 'ALTO';
+  }> = [];
+  const frecCeroDias: Array<{
+    fecha: string;
+    produccionBruta: number;
+    kmRecorridos: number;
+  }> = [];
+  const gastoAltoDias: Array<{
+    fecha: string;
+    produccionBruta: number;
+    egresosRuta: number;
+    pctEgresos: number;
+  }> = [];
+  const sinEntregaCompaniaDias: Array<{
+    fecha: string;
+    produccionBruta: number;
+    cajaComun: number;
+  }> = [];
+  const resumenAlertas: ControlAnomalyItem[] = [];
+
+  for (const row of anexoDiario) {
+    if (!row.tieneRegistro) {
+      resumenAlertas.push({
+        fecha: row.fecha,
+        tipo: 'SIN_CAJA',
+        etiqueta: 'SIN CAJA',
+        detalle: 'Sin registro de caja / pendiente de auditoría',
+      });
+      continue;
+    }
+
+    const tags: ControlAlertTag[] = [];
+
+    if (row.produccionBruta > 0 && row.kmRecorridos <= 0) {
+      tags.push('KM = 0');
+      kmCeroDias.push({ fecha: row.fecha, produccionBruta: row.produccionBruta });
+      resumenAlertas.push({
+        fecha: row.fecha,
+        tipo: 'KM_CERO',
+        etiqueta: 'KM = 0',
+        detalle: `Producción ${formatUSD(row.produccionBruta)} con odómetro en 0 km`,
+      });
+    } else if (
+      row.kmRecorridos > 0 &&
+      diasConKmPositivo.length >= 3 &&
+      promedioKmDiario > 0 &&
+      (row.kmRecorridos < promedioKmDiario * 0.55 ||
+        row.kmRecorridos > promedioKmDiario * 1.65)
+    ) {
+      const tipoDesviacion = row.kmRecorridos < promedioKmDiario * 0.55 ? 'BAJO' : 'ALTO';
+      tags.push('KM ATÍPICO');
+      kmAtipicosDias.push({
+        fecha: row.fecha,
+        kmRecorridos: row.kmRecorridos,
+        promedioKm: Math.round(promedioKmDiario),
+        tipoDesviacion,
+      });
+      resumenAlertas.push({
+        fecha: row.fecha,
+        tipo: 'KM_ATIPICO',
+        etiqueta: 'KM ATÍPICO',
+        detalle: `${Math.round(row.kmRecorridos)} km (${tipoDesviacion} vs prom. ${Math.round(promedioKmDiario)} km/día)`,
+      });
+    }
+
+    if (row.produccionBruta > 0 && row.frecRealizadas === 0) {
+      tags.push('FREC = 0');
+      frecCeroDias.push({
+        fecha: row.fecha,
+        produccionBruta: row.produccionBruta,
+        kmRecorridos: row.kmRecorridos,
+      });
+      resumenAlertas.push({
+        fecha: row.fecha,
+        tipo: 'FREC_CERO',
+        etiqueta: 'FREC = 0',
+        detalle: `Producción ${formatUSD(row.produccionBruta)} y ${Math.round(row.kmRecorridos)} km con 0 frecuencias registradas`,
+      });
+    }
+
+    if (row.produccionBruta > 0 && row.pctEgresos > 70) {
+      tags.push('GASTO ALTO');
+      gastoAltoDias.push({
+        fecha: row.fecha,
+        produccionBruta: row.produccionBruta,
+        egresosRuta: row.egresosRuta,
+        pctEgresos: row.pctEgresos,
+      });
+      resumenAlertas.push({
+        fecha: row.fecha,
+        tipo: 'GASTO_ALTO',
+        etiqueta: 'GASTO ALTO',
+        detalle: `Egresos ${formatUSD(row.egresosRuta)} (${row.pctEgresos.toFixed(1)}% de prod. ${formatUSD(row.produccionBruta)})`,
+      });
+    }
+
+    if (row.produccionBruta > 0 && row.entregaCompania <= 0) {
+      const dayCC = dayCajaComunMap.get(row.fecha) || 0;
+      tags.push('SIN ENT. CÍA');
+      sinEntregaCompaniaDias.push({
+        fecha: row.fecha,
+        produccionBruta: row.produccionBruta,
+        cajaComun: dayCC,
+      });
+      resumenAlertas.push({
+        fecha: row.fecha,
+        tipo: 'SIN_ENT_CIA',
+        etiqueta: 'SIN ENT. CÍA',
+        detalle: `Entrega Compañía $0.00 (Prod: ${formatUSD(row.produccionBruta)}, CC: ${formatUSD(dayCC)})`,
+      });
+    }
+
+    row.alertas = tags.length > 0 ? tags : ['OK'];
+    row.estadoAlerta = row.alertas.join(' / ');
+  }
+
   const ingresoPorFrecuencia = totalFrecRealizadas > 0 ? totalProduction / totalFrecRealizadas : 0;
   const ingresoPorDiaLaborado = diasRegistrados > 0 ? totalProduction / diasRegistrados : 0;
   const asistenciaPct = diasEsperados > 0 ? (diasRegistrados / diasEsperados) * 100 : 0;
@@ -479,6 +675,7 @@ export function buildMonthlyAuditStatement(
       kilometrosRecorridos: totalKm,
       ingresoPorKm,
       dieselPorKm,
+      kmPorDolarDiesel,
       ingresoPorFrecuencia,
       ingresoPorDiaLaborado,
     },
@@ -539,6 +736,18 @@ export function buildMonthlyAuditStatement(
       entregaAyudante: totalEntregaAyudante,
       totalEntregado,
       kmRecorridos: totalKm,
+    },
+    anomaliasControl: {
+      diasFaltantes: missingDates,
+      kmCeroDias,
+      kmAtipicosDias,
+      frecCeroDias,
+      promedioKmDiario: Math.round(promedioKmDiario),
+      rendimientoKmPorDolarDiesel: kmPorDolarDiesel,
+      gastoAltoDias,
+      sinEntregaCompaniaDias,
+      totalAlertas: resumenAlertas.length,
+      resumenAlertas,
     },
   };
 }

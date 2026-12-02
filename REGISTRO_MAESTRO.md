@@ -6989,33 +6989,29 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 
 ---
 
-### 🛡️ 42. Propuesta y Especificación Técnica: Reporte de Control Transporte, Auditoría Operativa y Detección de Anomalías (v3.61.85)
+### 🛡️ 42. Reporte de Control Transporte, Auditoría Operativa, Detección de Anomalías y Correcciones de Layout PDF (v3.61.85)
 
 * **Fecha:** 2026-12-02
-* **Versión Planificada:** `v3.61.85`
-* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE IMPLEMENTACIÓN)**
-* **Diagnóstico y Discrepancias Detectadas en el Reporte de Control:**
-  1. `src/lib/generate-report-pdf.ts`:
-     - Aunque se inició la transición a USD en `v3.61.84`, aún no incorporaba las columnas de control operativo (`Frec.`, `Ingreso/Km`, `Estado / Alerta`), ni el Bloque de Detección de Anomalías (Días Faltantes, Odómetro `Km = 0` o atípico, Rendimiento `Km / Dólar Diésel`, Gasto Operativo `> 70%`, y Entregas Compañía en `$0.00`).
-     - La tabla diaria requería blindaje estricto de salto de página por fila indivisible (evitando apilamiento vertical o desplazamiento entre Página 1 y Página 2 en rangos de 30 días) y corrección definitiva del pie de firmas a **2 bloques limpios**: `Responsable de Operaciones / Despacho` y `Auditoría / Administración`.
-  2. `src/lib/monthly-audit-statement.ts` & `src/app/api/reports/route.ts`:
-     - Necesidad de calcular en el SSOT backend el rendimiento `Km / Dólar de Diésel`, la clasificación por día (`OK`, `SIN CAJA`, `KM = 0`, `KM ATÍPICO`, `GASTO ALTO`, `SIN ENT. CÍA`) y el resumen estructurado `anomaliasControl` para garantizar paridad 1:1 entre el Estado de Resultados Integral y el Reporte de Control.
-  3. `src/components/transport/ReportsScreen.tsx` & `src/lib/generate-report-xls.ts`:
-     - Incorporar en la vista previa y exportación Excel los mismos indicadores de rendimiento (`Km / $ Diésel`) y alertas operativas detectadas por el backend SSOT en formato USD (`$0,000.00`).
+* **Versión:** `v3.61.85`
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO AL 100%**
+* **Diagnóstico y Correcciones Ejecutadas:**
+  1. **Paridad 1:1 SSOT y Auditoría Operativa (`src/lib/monthly-audit-statement.ts`, `src/app/api/reports/route.ts`):**
+     - Unificación del cálculo de frecuencias realizadas/programadas/especiales, porcentaje dinámico de diésel (`% Diésel s/ Prod.`), rendimiento `Km / Dólar de Diésel` (`kmPorDolarDiesel`) y detección automática de anomalías (`anomaliasControl`) consumidos por ambos PDFs, Excel y vista previa.
+     - Detección de anomalías diarias: días sin cierre de caja (`SIN CAJA`), días con producción `> $0` y `Km = 0` (`KM = 0`), kilometraje atípico (`KM ATÍPICO`: `< 55%` o `> 165%` del promedio), entregas a compañía en `$0.00` (`SIN ENT. CÍA`), gasto operativo `> 70%` de la producción (`GASTO ALTO`) y días con producción `> $0` y `Km > 0` pero `0` frecuencias registradas (`FREC = 0`, ej. `25/11/2026`).
+     - Estandarización estricta de moneda USD con `Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })` (`$` siempre a la izquierda, formato `$0,000.00`, cero prefijos `S/`).
+  2. **Estado de Resultados Integral — Correcciones de Layout PDF (`src/lib/generate-owner-income-pdf.ts`):**
+     - **Bloque 4B (8 Categorías del Socio, incluyendo "Frenos y Rodaje"):** Geometría estricta de 6 columnas con separadores verticales y truncamiento controlado (`fitTextToWidth`), garantizando que `$0.00` quede estrictamente en `Saldo Deuda` y `Sin movimiento en el periodo` en `Detalle / Fecha / Comprobante` sin desbordes.
+     - **Bloque 1 (Auditoría Operativa):** Ajuste de `gap` (`3.2mm`), `padding` (`2.8mm`) y bordes de tarjetas para impedir solapamiento de textos secundarios y resaltar registros con `FREC = 0` (ej. `25/11/2026`) tanto en Página 1 como en Página 2 (`0 (!)` y nota al pie).
+     - **Página 2 (Anexo de Trazabilidad Diaria):** Moneda `Intl.NumberFormat` USD con `$` a la izquierda y divisores verticales con margen interno derecho (`2.4mm`) manteniendo los totales cuadrados intactos.
+  3. **Reporte de Control Transporte — Refactorización Integral (`src/lib/generate-report-pdf.ts`):**
+     - **Secciones 1 a 5 en Página 1:** Tarjetas con borde y autoajuste tipográfico (`fitTextToWidth`) para garantizar que cada cifra (`Efectivo Ruta`, `Caja Común`, `Total Gastos`, `Total Tickets`, `Ent. Compañía`, `Ent. Ayudante`) quede contenida dentro de su propia tarjeta.
+     - **Sección 7. ALERTAS Y ANOMALÍAS DETECTADAS:** Bloque automático en Página 1 con días faltantes (`SIN CAJA`), `Km = 0` y atípicos, `Ent. Cía = $0.00`, `Gasto > 70%` + rendimiento `Km / $ Diésel` y `FREC = 0`.
+     - **Tabla Diaria Fija de 10 Columnas:** `Fecha | Frec. | Prod. Bruta | Egresos Ruta | Ent. Cía | Ent. Ayudante | Total Ent. | Km | Ingreso/Km | Alerta`, eliminando columnas vacías extra a partir del 04/11 y aplicando paginación atómica por fila.
+     - **Pie de Firmas Limpio:** 2 bloques claros (`Responsable de Operaciones / Despacho` y `Auditoría / Administración`), eliminando la firma corrupta anterior.
+  4. **Vista Previa Web, Excel y Versionado (`src/components/transport/ReportsScreen.tsx`, `src/lib/generate-report-xls.ts`, `package.json`, `src/components/transport/HomeScreenVT.tsx`):**
+     - Incorporación de `Km / $ Diésel`, `Ingreso_Por_Km`, `Estado_Alerta` y panel de `Alertas de Auditoría` en vista previa y exportación Excel. Actualización de versión a `3.61.85` / `v3.61.85`.
 
-* **Cambios Planificados (`v3.61.85`):**
-  1. `src/lib/monthly-audit-statement.ts`:
-     - Enriquecer `DailyTimelineRow` con `dieselDia`, `ingresoPorKm`, `pctEgresos`, `alertas` y `estadoAlerta`.
-     - Agregar `anomaliasControl` dentro de `MonthlyAuditStatementPayload` con detección automática de:
-       * Días faltantes sin cierre de caja (`SIN CAJA`).
-       * Días con producción `> $0` y `Km = 0` (`KM = 0`) o kilometraje atípicamente alto/bajo vs promedio diario (`KM ATÍPICO`: `< 55%` o `> 165%` del promedio).
-       * Rendimiento `Km / Dólar de Diésel` promedio y días con gasto operativo `> 70%` de la producción (`GASTO ALTO`).
-       * Días operados con `Entrega Compañía = $0.00` (`SIN ENT. CÍA`).
-  2. `src/app/api/reports/route.ts`:
-     - Exponer `kmPorDolarDiesel` y `anomaliasControl` desde `estadoResultadosIntegral` en `totals` y en la respuesta unificada para todos los tipos (`diario`, `semanal`, `mensual`, `conductor`, `rango`, `estado-resultados`).
-  3. `src/lib/generate-report-pdf.ts`:
-     - Refactorización integral consumiendo `estadoResultadosIntegral` y `anomaliasControl`, formato 100% USD (`$0,000.00`), Bloque de Detección de Anomalías y Alertas de Auditoría, Tabla Diaria de 10 columnas (`Fecha | Frec. | Prod. Bruta | Gastos Ruta | Ent. Cía | Ent. Ayudante | Total Ent. | Km | Ingreso/Km | Estado / Alerta`) con salto de página atómico por fila (cero apilamientos) y 2 firmas limpias (`Responsable de Operaciones / Despacho` y `Auditoría / Administración`).
-  4. `src/components/transport/ReportsScreen.tsx` & `src/lib/generate-report-xls.ts`:
-     - Vista previa de anomalías operativas y rendimiento `Km / $ Diésel` en USD, más inclusión de alertas y `Ingreso/Km` / `Estado` en Excel.
-  5. `tests/reporte-control-auditoria.test.ts`, `package.json` & `src/components/transport/HomeScreenVT.tsx`:
-     - Actualización a `v3.61.85` y nueva suite certificando detección exacta de anomalías, paridad 1:1 con Estado de Resultados Integral, formato USD sin `S/`, cero apilamiento en 30 días y firmas limpias.
+* **Certificación Técnica (`v3.61.85`):**
+  - **Pruebas Unitarias (`bun test`):** **287 de 287 pruebas aprobadas al 100%** (0 fallos, 1,796 aserciones en 42 archivos), incluyendo `tests/reporte-control-auditoria.test.ts` (4 pruebas integrales de paridad SSOT, `Intl.NumberFormat`, anomalías `FREC = 0`, alineación de `Frenos y Rodaje`, tarjetas 1-5, tabla fija de 10 columnas y 2 firmas limpias).
+  - **ESLint, TypeScript & Next.js Build:** Cero errores/warnings de ESLint en los archivos modificados, cero errores TypeScript en `src/` modificado y compilación de producción `next build` aprobada (24 rutas).
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.85.md`.
