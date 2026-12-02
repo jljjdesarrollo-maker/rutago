@@ -17,13 +17,18 @@ import {
   CheckCircle2,
   Trash2,
   Pencil,
+  Plus,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { type SavedRecord } from './types';
 import { healRecordOdometroQuincena } from '@/lib/odometro-calibracion-quincena';
-import { recalculateTotalsForSobrante } from '@/lib/canonical-record-payload';
+import {
+  recalculateTotalsForSobrante,
+  sanitizeEditableExpenses,
+  recalculateTotalsForExpenses,
+} from '@/lib/canonical-record-payload';
 
 interface RecordDetailProps {
   record: SavedRecord;
@@ -46,6 +51,12 @@ export function RecordDetail({ record, onBack, isAdmin, isSocio, onRecordUpdated
   const [sobranteAmount, setSobranteAmount] = useState('');
   const [savingSobrante, setSavingSobrante] = useState(false);
   const [sobranteMsg, setSobranteMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Estados para edición/eliminación de Gastos de Ruta (exclusivo Socio / Admin)
+  const [editingExpenses, setEditingExpenses] = useState(false);
+  const [draftExpenses, setDraftExpenses] = useState<Array<{ key: string; description: string; amount: string }>>([]);
+  const [savingExpenses, setSavingExpenses] = useState(false);
+  const [expensesMsg, setExpensesMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Estados para descarga, visor y reemplazo de foto
   const [showZoomModal, setShowZoomModal] = useState(false);
@@ -192,6 +203,134 @@ export function RecordDetail({ record, onBack, isAdmin, isSocio, onRecordUpdated
       setSobranteMsg({ type: 'error', text: err.message || 'Error al guardar el sobrante/faltante' });
     } finally {
       setSavingSobrante(false);
+    }
+  };
+
+  const expensesValidation = sanitizeEditableExpenses(
+    draftExpenses.map((d) => ({ description: d.description, amount: d.amount }))
+  );
+
+  const expensesPreview = expensesValidation.valid
+    ? recalculateTotalsForExpenses({
+        expenses: expensesValidation.expenses,
+        currentTotalGastos: Number(rec.totalGastos) || 0,
+        currentProduction: Number(rec.production) || 0,
+        currentEntregaAyudante: Number(rec.entregaAyudante) || 0,
+        cajaComun: Number(rec.cajaComun) || 0,
+        sobrante: Number(rec.sobrante) || 0,
+        tickets: Number(rec.tickets) || 0,
+        tripsEfectivoReal: tripsEfectivoRealTotal,
+      })
+    : null;
+
+  const handleOpenExpensesEditor = () => {
+    setDraftExpenses(
+      (rec.expenses || []).map((e, idx) => ({
+        key: e.id || `exp-${idx}-${Date.now()}`,
+        description: e.description || '',
+        amount: Number(e.amount || 0).toFixed(2),
+      }))
+    );
+    setExpensesMsg(null);
+    setEditingExpenses(true);
+  };
+
+  const handleCancelExpenses = () => {
+    setEditingExpenses(false);
+    setExpensesMsg(null);
+  };
+
+  const handleAddDraftExpense = () => {
+    setDraftExpenses((prev) => [
+      ...prev,
+      {
+        key: `new-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        description: '',
+        amount: '',
+      },
+    ]);
+    setExpensesMsg(null);
+  };
+
+  const handleUpdateDraftExpense = (
+    key: string,
+    field: 'description' | 'amount',
+    value: string
+  ) => {
+    setDraftExpenses((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, [field]: value } : item))
+    );
+    setExpensesMsg(null);
+  };
+
+  const handleRemoveDraftExpense = (key: string) => {
+    setDraftExpenses((prev) => prev.filter((item) => item.key !== key));
+    setExpensesMsg(null);
+  };
+
+  const handleSaveExpenses = async () => {
+    if (!expensesValidation.valid) {
+      setExpensesMsg({
+        type: 'error',
+        text: expensesValidation.error || 'Verifica las descripciones y montos de los gastos',
+      });
+      return;
+    }
+    setSavingExpenses(true);
+    setExpensesMsg(null);
+    try {
+      const discoMatch =
+        String(rec.conductor || '').match(/BUS-(\d{2})/i) ||
+        String(rec.vtCode || '').match(/(\d{2})/);
+      const disco = discoMatch ? discoMatch[1] : null;
+
+      const res = await fetch('/api/records', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: rec.id,
+          date: rec.date,
+          conductor: rec.conductor,
+          ...(disco ? { numeroDisco: disco } : {}),
+          expenses: expensesValidation.expenses,
+          recalculateFromExpenses: true,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || errData.message || `Error del servidor (${res.status})`);
+      }
+
+      const updated = await res.json();
+      const merged = { ...rec, ...updated };
+      setLiveRecord(merged);
+      onRecordUpdated?.(merged);
+
+      if (disco) {
+        try {
+          const localKey = `rg_record_${rec.date}_${disco}`;
+          const existingLocal = localStorage.getItem(localKey);
+          if (existingLocal) {
+            localStorage.setItem(localKey, JSON.stringify(merged));
+          }
+        } catch {}
+      }
+
+      setEditingExpenses(false);
+      setExpensesMsg({
+        type: 'success',
+        text: '✓ Gastos actualizados y Entrega Ayudante recalculada',
+      });
+      setTimeout(() => setExpensesMsg(null), 4000);
+    } catch (err: unknown) {
+      console.error('Error guardando gastos:', err);
+      setExpensesMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Error al actualizar los gastos',
+      });
+    } finally {
+      setSavingExpenses(false);
     }
   };
 
@@ -620,21 +759,164 @@ export function RecordDetail({ record, onBack, isAdmin, isSocio, onRecordUpdated
 
         {/* Gastos */}
         <Card className="rounded-2xl border border-[#D6D6D6] bg-white">
-          <CardHeader className="pb-2 pt-4 px-4">
+          <CardHeader className="pb-2 pt-4 px-4 flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-base font-semibold text-red-600">Gastos</CardTitle>
+            {showSocioAudit && !editingExpenses && (
+              <button
+                type="button"
+                onClick={handleOpenExpensesEditor}
+                title="Editar o eliminar gastos"
+                className="text-xs font-semibold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg px-2.5 py-1 flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Pencil className="w-3 h-3" />
+                Editar
+              </button>
+            )}
           </CardHeader>
-          <CardContent className="px-4 pb-4 space-y-1">
-            {(rec.expenses || []).map((exp) => (
-              <div key={exp.id} className="flex justify-between text-sm py-1">
-                <span className="text-[#3A3A3A]/60">{exp.description}</span>
-                <span className="font-medium text-[#3A3A3A]">S/ {exp.amount.toFixed(2)}</span>
+          <CardContent className="px-4 pb-4 space-y-2">
+            {!(showSocioAudit && editingExpenses) ? (
+              <>
+                {(rec.expenses || []).length === 0 ? (
+                  <p className="text-xs text-[#3A3A3A]/50 py-1">Sin gastos registrados</p>
+                ) : (
+                  (rec.expenses || []).map((exp) => (
+                    <div key={exp.id} className="flex justify-between text-sm py-1 gap-2">
+                      <span className="text-[#3A3A3A]/70">{exp.description}</span>
+                      <span className="font-medium text-[#3A3A3A] shrink-0">
+                        ${exp.amount.toFixed(2)}
+                      </span>
+                    </div>
+                  ))
+                )}
+                <Separator className="my-1 bg-[#D6D6D6]" />
+                <div className="flex justify-between text-sm font-bold text-red-600">
+                  <span>Total Gastos</span>
+                  <span>${rec.totalGastos.toFixed(2)}</span>
+                </div>
+                {expensesMsg?.type === 'success' && (
+                  <div className="mt-2 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                    <span>{expensesMsg.text}</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="space-y-2.5 pt-1">
+                {draftExpenses.length === 0 ? (
+                  <p className="text-xs text-[#3A3A3A]/60 bg-[#F7F7F7] rounded-xl px-3 py-2.5 border border-[#E5E5E5]">
+                    Todos los gastos fueron removidos. Total Gastos quedará en $0.00.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {draftExpenses.map((item, idx) => (
+                      <div
+                        key={item.key}
+                        className="flex items-center gap-1.5 bg-[#F8F8F8] border border-[#E5E5E5] rounded-xl p-2"
+                      >
+                        <input
+                          type="text"
+                          value={item.description}
+                          onChange={(e) =>
+                            handleUpdateDraftExpense(item.key, 'description', e.target.value)
+                          }
+                          placeholder={`Descripción gasto ${idx + 1}`}
+                          className="flex-1 min-w-0 bg-white border border-[#D6D6D6] rounded-lg px-2.5 py-1.5 text-xs text-[#3A3A3A] focus:outline-none focus:border-red-500"
+                        />
+                        <div className="flex items-center bg-white border border-[#D6D6D6] rounded-lg px-2 py-1.5 w-24 shrink-0 focus-within:border-red-500">
+                          <span className="text-xs font-semibold text-[#3A3A3A]/50 mr-1">$</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            inputMode="decimal"
+                            value={item.amount}
+                            onChange={(e) =>
+                              handleUpdateDraftExpense(item.key, 'amount', e.target.value)
+                            }
+                            placeholder="0.00"
+                            className="w-full text-xs font-semibold text-[#3A3A3A] text-right focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDraftExpense(item.key)}
+                          title="Eliminar gasto"
+                          aria-label={`Eliminar gasto ${item.description || idx + 1}`}
+                          className="p-1.5 rounded-lg text-red-600 hover:bg-red-100 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleAddDraftExpense}
+                  className="w-full py-1.5 px-3 rounded-xl border border-dashed border-[#D6D6D6] text-xs font-semibold text-[#3A3A3A]/70 hover:text-[#3A3A3A] hover:border-[#912D26]/40 hover:bg-[#F8F8F8] flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Agregar gasto
+                </button>
+
+                {expensesPreview && (
+                  <div className="rounded-xl bg-red-50/70 border border-red-200 px-3 py-2 text-xs space-y-1">
+                    <div className="flex justify-between text-[#3A3A3A]/80">
+                      <span>Nuevo Total Gastos:</span>
+                      <span className="font-bold text-red-700">
+                        ${expensesPreview.totalGastos.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#3A3A3A]/80">
+                      <span>Nueva Entrega Ayudante:</span>
+                      <span
+                        className={`font-bold ${
+                          expensesPreview.entregaAyudante >= 0
+                            ? 'text-emerald-700'
+                            : 'text-red-700'
+                        }`}
+                      >
+                        ${expensesPreview.entregaAyudante.toFixed(2)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#3A3A3A]/50 pt-0.5">
+                      Producción (${expensesPreview.production.toFixed(2)}) y Entrega Compañía ($
+                      {expensesPreview.entregaCompania.toFixed(2)}) no cambian.
+                    </p>
+                  </div>
+                )}
+
+                {expensesMsg?.type === 'error' && (
+                  <p className="text-xs text-red-600 font-semibold">{expensesMsg.text}</p>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCancelExpenses}
+                    disabled={savingExpenses}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#F2F2F2] hover:bg-[#E5E5E5] text-[#3A3A3A] cursor-pointer flex items-center gap-1"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveExpenses}
+                    disabled={savingExpenses || !expensesValidation.valid}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-[#912D26] hover:bg-[#7A231D] text-white cursor-pointer flex items-center gap-1 disabled:opacity-60"
+                  >
+                    {savingExpenses ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    Guardar gastos
+                  </button>
+                </div>
               </div>
-            ))}
-            <Separator className="my-1 bg-[#D6D6D6]" />
-            <div className="flex justify-between text-sm font-bold text-red-600">
-              <span>Total Gastos</span>
-              <span>S/ {rec.totalGastos.toFixed(2)}</span>
-            </div>
+            )}
           </CardContent>
         </Card>
 

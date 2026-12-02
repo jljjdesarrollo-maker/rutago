@@ -405,3 +405,135 @@ export function recalculateTotalsForSobrante(
     entregaCompania,
   };
 }
+
+export interface EditableExpenseInput {
+  id?: string;
+  description?: string | null;
+  amount?: number | string | null;
+}
+
+export interface ExpenseSanitizationResult {
+  valid: boolean;
+  error?: string;
+  expenses: CanonicalExpensePayload[];
+}
+
+export function sanitizeEditableExpenses(
+  inputs: EditableExpenseInput[]
+): ExpenseSanitizationResult {
+  if (!Array.isArray(inputs)) {
+    return { valid: false, error: "Lista de gastos inválida", expenses: [] };
+  }
+  const cleanExpenses: CanonicalExpensePayload[] = [];
+  for (let i = 0; i < inputs.length; i++) {
+    const item = inputs[i];
+    const desc = String(item?.description ?? "").trim();
+    if (!desc) {
+      return {
+        valid: false,
+        error: `Gasto ${i + 1}: la descripción no puede estar vacía`,
+        expenses: [],
+      };
+    }
+    const lower = desc.toLowerCase();
+    if (lower.startsWith("arrastre déficit") || lower.startsWith("arrastre deficit")) {
+      continue;
+    }
+    const rawAmount =
+      typeof item?.amount === "string"
+        ? item.amount.replace(/,/g, ".").trim()
+        : item?.amount;
+    if (rawAmount === "" || rawAmount === null || rawAmount === undefined) {
+      return {
+        valid: false,
+        error: `Gasto "${desc}": ingresa un monto válido (>= 0)`,
+        expenses: [],
+      };
+    }
+    const parsedAmount = Number(rawAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      return {
+        valid: false,
+        error: `Gasto "${desc}": el monto debe ser numérico y >= 0`,
+        expenses: [],
+      };
+    }
+    cleanExpenses.push({
+      description: desc,
+      amount: roundCurrency2(parsedAmount),
+    });
+  }
+  return { valid: true, expenses: cleanExpenses };
+}
+
+export interface ExpensesRecalculationInput {
+  expenses: CanonicalExpensePayload[];
+  currentTotalGastos: number;
+  currentProduction: number;
+  currentEntregaAyudante: number;
+  cajaComun: number;
+  sobrante: number;
+  tickets: number;
+  tripsEfectivoReal: number | null;
+}
+
+export interface ExpensesRecalculationResult {
+  expenses: CanonicalExpensePayload[];
+  totalGastos: number;
+  production: number;
+  entregaAyudante: number;
+  entregaCompania: number;
+}
+
+/**
+ * Recalcula `totalGastos` y `entregaAyudante` cuando un Socio/Admin edita o elimina
+ * gastos de ruta en un DailyRecord ya guardado.
+ * Preserva la Regla Dual por Caja Común sin alterar production, cajaComun, sobrante ni tickets.
+ */
+export function recalculateTotalsForExpenses(
+  input: ExpensesRecalculationInput
+): ExpensesRecalculationResult {
+  const expenses = (input.expenses || []).map((e) => ({
+    description: String(e.description || "").trim(),
+    amount: roundCurrency2(Math.max(0, Number(e.amount) || 0)),
+  }));
+  const totalGastos = roundCurrency2(expenses.reduce((s, e) => s + e.amount, 0));
+  const currentTotalGastos = roundCurrency2(Number(input.currentTotalGastos) || 0);
+  const currentProduction = roundCurrency2(Number(input.currentProduction) || 0);
+  const currentEntregaAyudante = roundCurrency2(Number(input.currentEntregaAyudante) || 0);
+  const cajaComun = roundCurrency2(Number(input.cajaComun) || 0);
+  const sobrante = roundCurrency2(Number(input.sobrante) || 0);
+  const tickets = roundCurrency2(Number(input.tickets) || 0);
+
+  const entregaCompania = cajaComun > 0 ? roundCurrency2(cajaComun - tickets) : 0;
+
+  const hasValidTripsEfectivo =
+    input.tripsEfectivoReal !== null &&
+    Number.isFinite(input.tripsEfectivoReal) &&
+    (input.tripsEfectivoReal > 0 || roundCurrency2(currentProduction - cajaComun - sobrante) <= 0);
+
+  if (hasValidTripsEfectivo) {
+    const efectivoReal = roundCurrency2(input.tripsEfectivoReal as number);
+    const entregaAyudante =
+      cajaComun > 0
+        ? roundCurrency2(efectivoReal + sobrante - totalGastos)
+        : roundCurrency2(efectivoReal + sobrante - (totalGastos + tickets));
+    return {
+      expenses,
+      totalGastos,
+      production: currentProduction,
+      entregaAyudante,
+      entregaCompania,
+    };
+  }
+
+  // Fallback para registros históricos sin trips o sin efectivoReal por vuelta
+  const deltaGastos = roundCurrency2(currentTotalGastos - totalGastos);
+  return {
+    expenses,
+    totalGastos,
+    production: currentProduction,
+    entregaAyudante: roundCurrency2(currentEntregaAyudante + deltaGastos),
+    entregaCompania,
+  };
+}

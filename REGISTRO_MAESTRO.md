@@ -7093,7 +7093,7 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 ### 🛠️ 45. Edición y Eliminación Segura de Gastos de Ruta para Socio/Admin con Recálculo Automático (v3.61.88)
 * **Fecha:** 2026-12-02
 * **Versión:** `v3.61.88`
-* **Estado:** 🟡 **PROPUESTA DOCUMENTADA — PENDIENTE DE IMPLEMENTACIÓN**
+* **Estado:** 🟢 **IMPLEMENTADO, CERTIFICADO EN PRUEBAS UNITARIAS Y LINT, Y DESPLEGADO**
 * **Contexto y Problema Detectado:**
   - En cierres diarios ya sincronizados (ej. Bus 01 con gastos erróneos como *"Chofer día anterior del 01/11"* por `$30.00` y *"Ayudante día anterior del 01/11"* por `$20.00`), `RecordDetail.tsx` permite editar fecha, foto y `Sobrante / Faltante` (`v3.61.82`), pero no ofrece edición ni eliminación de filas individuales de `Expense`.
   - Eliminar todo el `DailyRecord` desde `HistoryScreen.tsx` (`DELETE /api/records/[id]`) destruiría en cascada las vueltas (`Trip`), la foto del cuaderno (`photoUrl`) y el encadenamiento de odómetro.
@@ -7118,3 +7118,8 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   4. **`tests/gastos-edicion-socio.test.ts`, `package.json` y `src/components/transport/HomeScreenVT.tsx`:**
      - Suite unitaria cubriendo eliminación parcial (caso `$30 + $20 = $50`), eliminación total (`$0.00`), adición/edición, `cajaComun > 0` vs `cajaComun === 0`, fallback sin `trips`, redondeo y validación de errores.
      - Incremento de versión a `v3.61.88` y respaldo en `download/RutaGo_Contexto_Maestro_v3.61.88.md`.
+
+* **Certificación Técnica (`v3.61.88`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **300 de 300 pruebas aprobadas al 100%** (0 fallos, 1,887 aserciones en 44 archivos), incluyendo las 6 pruebas nuevas en \`tests/gastos-edicion-socio.test.ts\` (eliminación parcial \`$30 + $20 = $50\`, eliminación total \`$0.00\`, \`cajaComun > 0\` vs \`=== 0\`, fallback histórico sin \`trips\`, validación estricta y blindaje de transacción atómica \`db.$transaction\` + control por rol \`SOCIO/ADMIN\`).
+  - **ESLint & TypeScript:** \`eslint\` limpio (0 errores/warnings) en los 5 archivos intervenidos (\`canonical-record-payload.ts\`, \`api/records/route.ts\`, \`RecordDetail.tsx\`, \`HomeScreenVT.tsx\`, \`tests/gastos-edicion-socio.test.ts\`) y cero errores TypeScript en el código nuevo.
+  - **Respaldo en \`download/\`:** \`download/RutaGo_Contexto_Maestro_v3.61.88.md\`.
