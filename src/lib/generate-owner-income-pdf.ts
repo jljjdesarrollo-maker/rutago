@@ -1,19 +1,27 @@
+import {
+  DailyTimelineRow,
+  formatMonthNameES,
+  formatUSD,
+  MonthlyAuditStatementPayload,
+  OwnerExpenseCategoryAudit,
+} from './monthly-audit-statement';
+
 export interface RouteFinancialSummary {
-  totalProduccionBruta: number; // Ej: S/ 12,334.75
-  efectivoRuta: number; // S/ 11,094.10
-  cajaComun: number; // S/ 1,234.95
-  sobrante: number; // S/ 5.70
-  totalEgresosRuta: number; // S/ 8,419.50
+  totalProduccionBruta: number;
+  efectivoRuta: number;
+  cajaComun: number;
+  sobrante: number;
+  totalEgresosRuta: number;
   gastosRutaDetalle: {
-    diesel: number; // S/ 3,685.50
-    otrosGastosCarretera: number; // S/ 4,585.50 (Chofer, ayudante, peajes, turnos)
-    totalGastosCarretera: number; // S/ 8,271.00
-    totalTickets: number; // S/ 148.50
+    diesel: number;
+    otrosGastosCarretera: number;
+    totalGastosCarretera: number;
+    totalTickets: number;
   };
   entregas: {
-    entregaAyudante: number; // S/ 2,828.80 (Efectivo neto entregado al socio/caja)
-    entregaCompania: number; // S/ 1,086.45 (Retenciones/Caja Común de la Cooperativa)
-    totalEntregado: number; // S/ 3,915.25 (Saldo a liquidar de ruta)
+    entregaAyudante: number;
+    entregaCompania: number;
+    totalEntregado: number;
   };
   kilometrosRecorridos?: number;
   frecuenciasRealizadas?: number;
@@ -27,12 +35,23 @@ export interface OwnerExpenseCategoryBreakdown {
   totalAmount: number;
   paidAmount: number;
   pendingBalance: number;
+  detalles?: Array<{
+    id?: string;
+    date: string;
+    description: string;
+    provider?: string;
+    comprobanteRef?: string;
+    paymentMethod?: string;
+    totalAmount: number;
+    paidAmount?: number;
+    pendingBalance?: number;
+  }>;
 }
 
 export interface OwnerIncomeStatementData {
   busId: string;
-  monthStr: string; // ej: "2026-08" o "2026-09"
-  monthFormatted: string; // ej: "Agosto 2026"
+  monthStr: string;
+  monthFormatted: string;
   routeData: RouteFinancialSummary;
   ownerExpenses: {
     categories: OwnerExpenseCategoryBreakdown[];
@@ -40,306 +59,1042 @@ export interface OwnerIncomeStatementData {
     totalPagadoEfectivoTransf: number;
     totalDeudasTalleresPendientes: number;
   };
-  // Resultados contables de la unidad
-  saldoLiquidarRuta: number; // totalEntregado (S/ 3,915.25)
-  entregaEfectivoAyudante: number; // entregaAyudante (S/ 2,828.80)
-  retencionCompania: number; // entregaCompania (S/ 1,086.45)
-  utilidadNetaRealBolsillo: number; // entregaAyudante - totalGastosSocio
-  utilidadNetaConsolidada: number; // totalEntregado - totalGastosSocio
-  margenUtilidadPorcentaje: number; // (utilidadNetaRealBolsillo / totalProduccionBruta) * 100
+  saldoLiquidarRuta: number;
+  entregaEfectivoAyudante: number;
+  retencionCompania: number;
+  utilidadNetaRealBolsillo: number;
+  utilidadNetaConsolidada: number;
+  margenUtilidadPorcentaje: number;
+  /** Payload integral unificado proveniente de /api/reports (SSOT Backend) */
+  statement?: MonthlyAuditStatementPayload;
+}
+
+function formatDateDMY(dateStr: string): string {
+  if (!dateStr || !dateStr.includes('-')) return dateStr || '';
+  const [y, m, d] = dateStr.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatDateShortDM(dateStr: string): string {
+  if (!dateStr || !dateStr.includes('-')) return dateStr || '';
+  const [, m, d] = dateStr.split('-');
+  return `${d}/${m}`;
+}
+
+function formatKmNumber(km: number): string {
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(Math.round(Number(km) || 0));
+}
+
+function truncateText(str: string, maxLen: number): string {
+  if (!str) return '';
+  if (str.length <= maxLen) return str;
+  return `${str.slice(0, Math.max(0, maxLen - 1))}…`;
+}
+
+function roundDiffDisplay(v: number): number {
+  const r = Math.round((Number(v) || 0) * 100) / 100;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function buildFallbackStatementFromData(
+  data: OwnerIncomeStatementData
+): MonthlyAuditStatementPayload {
+  const [yStr, mStr] = (data.monthStr || '2026-01').split('-');
+  const y = parseInt(yStr, 10) || 2026;
+  const m = parseInt(mStr, 10) || 1;
+  const lastDay = new Date(y, m, 0).getDate();
+  const startDate = `${yStr}-${mStr}-01`;
+  const endDate = `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
+
+  const ing = data.routeData.totalProduccionBruta || 0;
+  const diesel = data.routeData.gastosRutaDetalle?.diesel || 0;
+  const otrosGastosCarretera = data.routeData.gastosRutaDetalle?.otrosGastosCarretera || 0;
+  const totalGastosCarretera = data.routeData.gastosRutaDetalle?.totalGastosCarretera || 0;
+  const totalTickets = data.routeData.gastosRutaDetalle?.totalTickets || 0;
+  const totalEgresosRuta = data.routeData.totalEgresosRuta || totalGastosCarretera + totalTickets;
+  const entAyu = data.entregaEfectivoAyudante ?? data.routeData.entregas.entregaAyudante ?? 0;
+  const entCia = data.retencionCompania ?? data.routeData.entregas.entregaCompania ?? 0;
+  const totalEnt = data.saldoLiquidarRuta ?? data.routeData.entregas.totalEntregado ?? entAyu + entCia;
+  const saldoCalc = ing - totalEgresosRuta;
+  const delta = Math.round((totalEnt - saldoCalc) * 100) / 100;
+  const km = data.routeData.kilometrosRecorridos || 0;
+  const frecReal = data.routeData.frecuenciasRealizadas || 0;
+
+  return {
+    busId: data.busId,
+    monthStr: data.monthStr,
+    monthFormatted: data.monthFormatted || formatMonthNameES(data.monthStr),
+    startDate,
+    endDate,
+    auditoriaOperativa: {
+      diasEsperados: lastDay,
+      diasRegistrados: 0,
+      diasFaltantes: 0,
+      registrosEncontrados: 0,
+      missingDates: [],
+      asistenciaPct: 0,
+      frecuenciasProgramadas: frecReal,
+      frecuenciasRealizadas: frecReal,
+      frecuenciasNoRealizadas: 0,
+      ingresosEspeciales: 0,
+      cumplimientoPct: frecReal > 0 ? 100 : 0,
+      kilometrosRecorridos: km,
+      ingresoPorKm: km > 0 ? ing / km : 0,
+      dieselPorKm: km > 0 ? diesel / km : 0,
+      ingresoPorFrecuencia: frecReal > 0 ? ing / frecReal : 0,
+      ingresoPorDiaLaborado: 0,
+    },
+    estadoResultados: {
+      ingresosBrutos: ing,
+      efectivoRuta: data.routeData.efectivoRuta || 0,
+      cajaComun: data.routeData.cajaComun || 0,
+      sobrante: data.routeData.sobrante || 0,
+      gastosDiesel: diesel,
+      pctDiesel: ing > 0 ? (diesel / ing) * 100 : 0,
+      otrosGastosCarretera,
+      totalGastosCarretera,
+      totalTickets,
+      totalEgresosRuta,
+      pctEgresosSobreIngreso: ing > 0 ? (totalEgresosRuta / ing) * 100 : 0,
+      saldoLiquidarRuta: saldoCalc,
+      entregaEfectivoAyudante: entAyu,
+      entregaCompania: entCia,
+      totalEntregado: totalEnt,
+      gastosDirectosSocio: data.ownerExpenses.totalGastosSocio || 0,
+      utilidadNetaFinal: data.utilidadNetaConsolidada,
+      utilidadNetaBolsillo: data.utilidadNetaRealBolsillo,
+      margenUtilidadFinalPct: ing > 0 ? (data.utilidadNetaConsolidada / ing) * 100 : 0,
+    },
+    conciliacion: {
+      ingresosBrutos: ing,
+      egresosRuta: totalEgresosRuta,
+      saldoCalculadoRuta: saldoCalc,
+      entregaAyudante: entAyu,
+      entregaCompania: entCia,
+      totalEntregado: totalEnt,
+      delta,
+      cuadra: Math.abs(delta) < 0.01,
+      estado: Math.abs(delta) < 0.01 ? 'CUADRE_EXACTO' : delta > 0 ? 'SOBRANTE' : 'FALTANTE',
+      flujoSocio: {
+        recibidoEnManoAyudante: entAyu,
+        retenidoCompania: entCia,
+        descontadoGastosDirectos: data.ownerExpenses.totalGastosSocio || 0,
+        pagadoGastosDirectos: data.ownerExpenses.totalPagadoEfectivoTransf || 0,
+        deudaPendienteTalleres: data.ownerExpenses.totalDeudasTalleresPendientes || 0,
+        saldoNetoEnManoTrasGastos: data.utilidadNetaRealBolsillo,
+        saldoNetoFinalConsolidado: data.utilidadNetaConsolidada,
+      },
+    },
+    gastosSocio: {
+      categories: data.ownerExpenses.categories.map((c) => ({
+        ...c,
+        detalles: (c.detalles || []).map((d, idx) => ({
+          id: d.id || `${c.id}-${idx}`,
+          date: d.date,
+          description: d.description,
+          provider: d.provider,
+          comprobanteRef: d.comprobanteRef,
+          paymentMethod: d.paymentMethod || 'EFECTIVO',
+          totalAmount: d.totalAmount,
+          paidAmount: d.paidAmount ?? d.totalAmount,
+          pendingBalance: d.pendingBalance ?? 0,
+        })),
+      })) as OwnerExpenseCategoryAudit[],
+      totalGastosSocio: data.ownerExpenses.totalGastosSocio,
+      totalPagadoEfectivoTransf: data.ownerExpenses.totalPagadoEfectivoTransf,
+      totalDeudasTalleresPendientes: data.ownerExpenses.totalDeudasTalleresPendientes,
+      cantidadMovimientos: data.ownerExpenses.categories.reduce((s, c) => s + c.count, 0),
+    },
+    anexoDiario: [],
+    totalesAnexo: {
+      frecRealizadas: frecReal,
+      produccionBruta: ing,
+      egresosRuta: totalEgresosRuta,
+      entregaCompania: entCia,
+      entregaAyudante: entAyu,
+      totalEntregado: totalEnt,
+      kmRecorridos: km,
+    },
+  };
 }
 
 /**
- * Genera el documento PDF formal de Estado de Resultados de la Unidad
- * utilizando la API nativa de jsPDF (sin requerir dependencias externas adicionales como autotable),
- * asegurando 100% de compatibilidad tanto en Vite como en Next.js / Turbopack en Vercel.
+ * Construye el documento jsPDF de 2 páginas para el Estado de Resultados Integral
+ * y Anexo de Trazabilidad Diaria (formato A4 vertical, moneda USD $0,000.00).
  */
-export async function generateOwnerIncomeStatementPDF(data: OwnerIncomeStatementData): Promise<void> {
-  const { jsPDF } = await import('jspdf');
+export async function buildOwnerIncomeStatementDocument(
+  data: OwnerIncomeStatementData,
+  jsPDFOverride?: typeof import('jspdf').jsPDF
+) {
+  const jsPDF = jsPDFOverride ?? (await import('jspdf')).jsPDF;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = 210;
   const pageHeight = 297;
-  const margin = 14;
-  const contentWidth = pageWidth - margin * 2; // 182mm
+  const margin = 12;
+  const contentWidth = pageWidth - margin * 2; // 186mm
 
-  // Colores Institucionales
-  const COLOR_PRIMARY = [145, 45, 38] as const; // #912D26 (Rojo Vinotinto)
-  const COLOR_DARK = [40, 40, 40] as const;
-  const COLOR_MUTED = [100, 100, 100] as const;
-  const COLOR_BG_ROW = [248, 248, 248] as const;
-  const COLOR_EMERALD = [6, 95, 70] as const;
-  const COLOR_ROSE = [159, 18, 57] as const;
+  type RGBTuple = readonly [number, number, number];
+  const setTextRGB = (c: RGBTuple) => doc.setTextColor(c[0], c[1], c[2]);
+  const setFillRGB = (c: RGBTuple) => doc.setFillColor(c[0], c[1], c[2]);
+  const setDrawRGB = (c: RGBTuple) => doc.setDrawColor(c[0], c[1], c[2]);
 
-  // --- CABECERA INSTITUCIONAL VILCABAMBATURIS ---
-  doc.setFillColor(...COLOR_PRIMARY);
-  doc.rect(0, 0, pageWidth, 30, 'F');
+  // Paleta Institucional Cooperativa Vilcabambaturis
+  const COLOR_PRIMARY: RGBTuple = [145, 45, 38]; // #912D26
+  const COLOR_DARK: RGBTuple = [38, 38, 38];
+  const COLOR_MUTED: RGBTuple = [100, 105, 115];
+  const COLOR_BG_ROW: RGBTuple = [248, 249, 250];
+  const COLOR_BG_CARD: RGBTuple = [248, 242, 241];
+  const COLOR_EMERALD: RGBTuple = [6, 95, 70];
+  const COLOR_EMERALD_BG: RGBTuple = [236, 253, 245];
+  const COLOR_ROSE: RGBTuple = [159, 18, 57];
+  const COLOR_ROSE_BG: RGBTuple = [255, 241, 242];
+  const COLOR_AMBER: RGBTuple = [146, 64, 14];
+  const COLOR_AMBER_BG: RGBTuple = [254, 243, 199];
+  const COLOR_LINE: RGBTuple = [225, 228, 232];
+
+  const stmt = data.statement || buildFallbackStatementFromData(data);
+  const op = stmt.auditoriaOperativa;
+  const er = stmt.estadoResultados;
+  const conc = stmt.conciliacion;
+  const socioExp = stmt.gastosSocio;
+
+  const periodoEval = `${formatDateDMY(stmt.startDate)} al ${formatDateDMY(stmt.endDate)}`;
+  const fechaEmision = new Date().toLocaleDateString('es-EC');
+
+  const drawFooter = (pageNum: number, totalPages: number) => {
+    setDrawRGB(COLOR_LINE);
+    doc.setLineWidth(0.25);
+    doc.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
+    doc.setFontSize(7);
+    doc.setFont('helvetica', 'normal');
+    setTextRGB(COLOR_MUTED);
+    doc.text(
+      `Cooperativa de Transportes Vilcabambaturis  •  Unidad ${stmt.busId}  •  ${stmt.monthFormatted}`,
+      margin,
+      pageHeight - 6.5
+    );
+    doc.text(`Página ${pageNum} de ${totalPages}`, pageWidth - margin, pageHeight - 6.5, {
+      align: 'right',
+    });
+  };
+
+  // ============================================================================
+  // PÁGINA 1: RESUMEN EJECUTIVO, AUDITORÍA Y CONCILIACIÓN
+  // ============================================================================
+  setFillRGB(COLOR_PRIMARY);
+  doc.rect(0, 0, pageWidth, 23, 'F');
 
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(14);
   doc.setFont('helvetica', 'bold');
-  doc.text('COOPERATIVA DE TRANSPORTES VILCABAMBATURIS', pageWidth / 2, 11, { align: 'center' });
+  doc.setFontSize(13);
+  doc.text('COOPERATIVA DE TRANSPORTES VILCABAMBATURIS', pageWidth / 2, 8.5, { align: 'center' });
 
-  doc.setFontSize(9.5);
   doc.setFont('helvetica', 'normal');
-  doc.text('ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA MENSUAL', pageWidth / 2, 18, { align: 'center' });
+  doc.setFontSize(9);
+  doc.text('ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA MENSUAL', pageWidth / 2, 14, {
+    align: 'center',
+  });
 
-  doc.setFontSize(8.5);
+  doc.setFontSize(7.5);
   doc.text(
-    `Unidad: ${data.busId}  |  Mes Contable: ${data.monthFormatted}  |  Fecha de Emisión: ${new Date().toLocaleDateString('es-EC')}`,
+    `Unidad: ${stmt.busId}  |  Mes Contable: ${stmt.monthFormatted}  |  Período Evaluado: ${periodoEval}  |  Emisión: ${fechaEmision}`,
     pageWidth / 2,
-    24,
+    19.5,
     { align: 'center' }
   );
 
-  let y = 38;
+  let y = 27.5;
 
-  // --- 1. RESUMEN EJECUTIVO (KPIs PRINCIPALES) ---
-  doc.setTextColor(...COLOR_PRIMARY);
-  doc.setFontSize(10.5);
+  // --- BLOQUE 1: AUDITORÍA OPERATIVA Y KPIs DE RENDIMIENTO ---
+  setTextRGB(COLOR_PRIMARY);
   doc.setFont('helvetica', 'bold');
-  doc.text('1. RESUMEN EJECUTIVO DE RESULTADOS DEL BUS', margin, y);
-  y += 5;
+  doc.setFontSize(9);
+  doc.text('1. AUDITORÍA OPERATIVA Y KPIs DE RENDIMIENTO', margin, y);
+  y += 3.5;
 
-  // Cabecera de tabla de resumen
-  doc.setFillColor(...COLOR_PRIMARY);
-  doc.rect(margin, y, contentWidth, 7, 'F');
+  const gap = 2.5;
+  const cardW = (contentWidth - gap * 3) / 4;
+  const cardH = 11.2;
+
+  const auditOk = op.diasFaltantes === 0 && op.diasEsperados > 0;
+  const auditColor: RGBTuple = auditOk ? COLOR_EMERALD : op.diasRegistrados > 0 ? COLOR_AMBER : COLOR_ROSE;
+  const cumpColor: RGBTuple =
+    op.cumplimientoPct >= 90 ? COLOR_EMERALD : op.cumplimientoPct >= 75 ? COLOR_AMBER : COLOR_ROSE;
+  const dieselKmColor: RGBTuple =
+    er.pctDiesel <= 35 ? COLOR_EMERALD : er.pctDiesel <= 42 ? COLOR_AMBER : COLOR_ROSE;
+
+  const drawKpiCard = (
+    x: number,
+    cy: number,
+    label: string,
+    value: string,
+    sub: string,
+    valColor: RGBTuple
+  ) => {
+    setFillRGB(COLOR_BG_CARD);
+    doc.roundedRect(x, cy, cardW, cardH, 1.5, 1.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6);
+    setTextRGB(COLOR_MUTED);
+    doc.text(label, x + 2.3, cy + 3.4);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    setTextRGB(valColor);
+    doc.text(value, x + 2.3, cy + 7.6);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.8);
+    setTextRGB(COLOR_DARK);
+    doc.text(sub, x + 2.3, cy + 10.2);
+  };
+
+  // Fila 1 de KPIs (Auditoría y Frecuencias)
+  const diasLabel =
+    op.diasEsperados > 0 ? `${op.diasRegistrados} / ${op.diasEsperados}` : `${op.diasRegistrados}`;
+  const diasSub =
+    op.diasFaltantes > 0
+      ? `Faltan ${op.diasFaltantes} día(s) • ${op.registrosEncontrados} planillas`
+      : `Cobertura completa (${op.registrosEncontrados} planillas)`;
+
+  drawKpiCard(margin, y, 'DÍAS ESPERADOS / REG.', diasLabel, diasSub, auditColor);
+  drawKpiCard(
+    margin + (cardW + gap) * 1,
+    y,
+    'FREC. PROGRAMADAS',
+    `${op.frecuenciasProgramadas}`,
+    `No realizadas: ${op.frecuenciasNoRealizadas}`,
+    COLOR_DARK
+  );
+  drawKpiCard(
+    margin + (cardW + gap) * 2,
+    y,
+    'FREC. REALIZADAS',
+    `${op.frecuenciasRealizadas}`,
+    `Cumplimiento: ${op.cumplimientoPct.toFixed(1)}%`,
+    cumpColor
+  );
+  drawKpiCard(
+    margin + (cardW + gap) * 3,
+    y,
+    'INGRESOS ESPECIALES',
+    `${op.ingresosEspeciales}`,
+    'Fletes / Turnos adicionales',
+    COLOR_AMBER
+  );
+  y += cardH + 2;
+
+  // Fila 2 de KPIs (Eficiencia Física)
+  drawKpiCard(
+    margin,
+    y,
+    'KILÓMETROS RECORRIDOS',
+    `${formatKmNumber(op.kilometrosRecorridos)} km`,
+    `Ingreso/Km: ${formatUSD(op.ingresoPorKm)}/km`,
+    COLOR_DARK
+  );
+  drawKpiCard(
+    margin + (cardW + gap) * 1,
+    y,
+    'COSTO DIÉSEL / KM',
+    `${formatUSD(op.dieselPorKm)}/km`,
+    `Diésel: ${er.pctDiesel.toFixed(1)}% de prod.`,
+    dieselKmColor
+  );
+  drawKpiCard(
+    margin + (cardW + gap) * 2,
+    y,
+    'INGRESO / FRECUENCIA',
+    formatUSD(op.ingresoPorFrecuencia),
+    `Base: ${op.frecuenciasRealizadas} frecuencias`,
+    COLOR_DARK
+  );
+  drawKpiCard(
+    margin + (cardW + gap) * 3,
+    y,
+    'INGRESO / DÍA LABORADO',
+    formatUSD(op.ingresoPorDiaLaborado),
+    `Base: ${op.diasRegistrados} días con caja`,
+    COLOR_EMERALD
+  );
+  y += cardH + 2;
+
+  // Alerta visual si falta algún día en el mes
+  if (op.diasFaltantes > 0) {
+    const missingDatesFmt = op.missingDates.map(formatDateDMY).join(', ');
+    setFillRGB(COLOR_AMBER_BG);
+    setDrawRGB(COLOR_AMBER);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(margin, y, contentWidth, 5.8, 1, 1, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    setTextRGB(COLOR_AMBER);
+    doc.text(
+      truncateText(
+        `Atención: ${op.diasFaltantes} fecha(s) sin registro de caja: ${missingDatesFmt}`,
+        118
+      ),
+      margin + 2.5,
+      y + 3.9
+    );
+    y += 7.3;
+  } else {
+    y += 1.8;
+  }
+
+  // --- BLOQUE 2: ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA DEL SOCIO ---
+  setTextRGB(COLOR_PRIMARY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('2. ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA DEL SOCIO', margin, y);
+  y += 3.2;
+
+  // Cabecera tabla cascada
+  setFillRGB(COLOR_DARK);
+  doc.rect(margin, y, contentWidth, 5.2, 'F');
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
-  doc.text('Concepto Financiero', margin + 3, y + 4.8);
-  doc.text('Monto USD', margin + contentWidth - 45, y + 4.8, { align: 'right' });
-  doc.text('% s/ Ingreso', margin + contentWidth - 3, y + 4.8, { align: 'right' });
-  y += 7;
+  doc.setFontSize(7.2);
+  doc.text('Concepto Contable y Operativo', margin + 2.5, y + 3.6);
+  doc.text('Valor (USD)', margin + contentWidth - 32, y + 3.6, { align: 'right' });
+  doc.text('% / Ingreso', margin + contentWidth - 2.5, y + 3.6, { align: 'right' });
+  y += 5.2;
 
-  const pct = (val: number) =>
-    data.routeData.totalProduccionBruta > 0
-      ? `${((val / data.routeData.totalProduccionBruta) * 100).toFixed(1)}%`
-      : '0.0%';
+  const pctIng = (val: number) =>
+    er.ingresosBrutos > 0 ? `${((val / er.ingresosBrutos) * 100).toFixed(1)}%` : '0.0%';
 
-  const kpiRows = [
+  const kpiRows: Array<{
+    label: string;
+    val: string;
+    pct: string;
+    isBold: boolean;
+    color: RGBTuple;
+    highlight?: boolean;
+    subline?: boolean;
+  }> = [
     {
-      label: 'Ingresos Brutos de Boletaje (195 Frecuencias)',
-      val: `+$${data.routeData.totalProduccionBruta.toFixed(2)}`,
+      label: `(+) Ingresos Brutos de Boletaje (${op.frecuenciasRealizadas} Frec. Realizadas / ${op.frecuenciasProgramadas} Prog.)`,
+      val: formatUSD(er.ingresosBrutos, { signed: true }),
       pct: '100.0%',
       isBold: true,
       color: COLOR_DARK,
     },
     {
-      label: '(-) Total Egresos de Carretera (Diésel, chofer, ayudante, peajes)',
-      val: `-$${data.routeData.totalEgresosRuta.toFixed(2)}`,
-      pct: pct(data.routeData.totalEgresosRuta),
+      label: '     • Efectivo en Ruta (Recaudación Directa)',
+      val: formatUSD(er.efectivoRuta),
+      pct: pctIng(er.efectivoRuta),
+      isBold: false,
+      color: COLOR_MUTED,
+      subline: true,
+    },
+    {
+      label: '     • Caja Común / Transferencias Oficina',
+      val: formatUSD(er.cajaComun),
+      pct: pctIng(er.cajaComun),
+      isBold: false,
+      color: COLOR_MUTED,
+      subline: true,
+    },
+  ];
+
+  if (Math.abs(er.sobrante) >= 0.01) {
+    kpiRows.push({
+      label: '     • Ajuste Sobrante / Faltante Registrado en Caja',
+      val: formatUSD(er.sobrante, { signed: true }),
+      pct: pctIng(er.sobrante),
+      isBold: false,
+      color: er.sobrante >= 0 ? COLOR_EMERALD : COLOR_ROSE,
+      subline: true,
+    });
+  }
+
+  kpiRows.push(
+    {
+      label: '(-) Total Egresos de Carretera (Diésel, Otros Gastos de Ruta, Tickets)',
+      val: `-${formatUSD(er.totalEgresosRuta)}`,
+      pct: pctIng(er.totalEgresosRuta),
       isBold: false,
       color: COLOR_DARK,
     },
     {
       label: '(=) Saldo a Liquidar de Ruta (Entregas)',
-      val: `$${data.saldoLiquidarRuta.toFixed(2)}`,
-      pct: pct(data.saldoLiquidarRuta),
+      val: formatUSD(er.saldoLiquidarRuta),
+      pct: pctIng(er.saldoLiquidarRuta),
       isBold: true,
       color: COLOR_DARK,
     },
     {
-      label: '   • Entrega Efectivo Ayudante (Caja Directa al Socio)',
-      val: `$${data.entregaEfectivoAyudante.toFixed(2)}`,
-      pct: pct(data.entregaEfectivoAyudante),
+      label: '     • Entrega Efectivo Ayudante (Caja Directa al Socio)',
+      val: formatUSD(er.entregaEfectivoAyudante),
+      pct: pctIng(er.entregaEfectivoAyudante),
       isBold: false,
-      color: COLOR_DARK,
+      color: COLOR_MUTED,
+      subline: true,
     },
     {
-      label: '   • Entrega Compañía (Retenciones / Caja Común)',
-      val: `$${data.retencionCompania.toFixed(2)}`,
-      pct: pct(data.retencionCompania),
+      label: '     • Entrega Compañía (Retenciones / Caja Común)',
+      val: formatUSD(er.entregaCompania),
+      pct: pctIng(er.entregaCompania),
       isBold: false,
-      color: COLOR_DARK,
+      color: COLOR_MUTED,
+      subline: true,
     },
     {
       label: '(-) Gastos Directos del Socio Propietario (8 Categorías)',
-      val: `-$${data.ownerExpenses.totalGastosSocio.toFixed(2)}`,
-      pct: pct(data.ownerExpenses.totalGastosSocio),
+      val: `-${formatUSD(er.gastosDirectosSocio)}`,
+      pct: pctIng(er.gastosDirectosSocio),
       isBold: false,
       color: COLOR_DARK,
     },
     {
-      label: '(=) UTILIDAD NETA FINAL DEL SOCIO (Cía + Ayudante - Gastos Socio)',
-      val: `$${data.utilidadNetaConsolidada.toFixed(2)}`,
-      pct: `${data.margenUtilidadPorcentaje.toFixed(1)}%`,
+      label: '(=) UTILIDAD NETA FINAL DEL SOCIO (Entregas - Gastos Directos Socio)',
+      val: formatUSD(er.utilidadNetaFinal),
+      pct: `${er.margenUtilidadFinalPct.toFixed(1)}%`,
       isBold: true,
-      color: data.utilidadNetaConsolidada >= 0 ? COLOR_EMERALD : COLOR_ROSE,
+      color: er.utilidadNetaFinal >= 0 ? COLOR_EMERALD : COLOR_ROSE,
       highlight: true,
-    },
-  ];
+    }
+  );
 
-  kpiRows.forEach((row, i) => {
+  kpiRows.forEach((row, idx) => {
+    const rowH = row.highlight ? 5.6 : row.subline ? 4.3 : 4.9;
     if (row.highlight) {
-      doc.setFillColor(data.utilidadNetaConsolidada >= 0 ? 236 : 255, data.utilidadNetaConsolidada >= 0 ? 253 : 241, data.utilidadNetaConsolidada >= 0 ? 245 : 242);
-      doc.rect(margin, y, contentWidth, 7, 'F');
-    } else if (i % 2 === 1) {
-      doc.setFillColor(...COLOR_BG_ROW);
-      doc.rect(margin, y, contentWidth, 6.5, 'F');
+      setFillRGB(er.utilidadNetaFinal >= 0 ? COLOR_EMERALD_BG : COLOR_ROSE_BG);
+      doc.rect(margin, y, contentWidth, rowH, 'F');
+    } else if (idx % 2 === 1) {
+      setFillRGB(COLOR_BG_ROW);
+      doc.rect(margin, y, contentWidth, rowH, 'F');
     }
 
     doc.setFont('helvetica', row.isBold ? 'bold' : 'normal');
-    doc.setFontSize(row.highlight ? 9 : 8);
-    doc.setTextColor(...row.color);
-    doc.text(row.label, margin + 3, y + (row.highlight ? 4.8 : 4.5));
-    doc.text(row.val, margin + contentWidth - 45, y + (row.highlight ? 4.8 : 4.5), { align: 'right' });
-    doc.text(row.pct, margin + contentWidth - 3, y + (row.highlight ? 4.8 : 4.5), { align: 'right' });
+    doc.setFontSize(row.highlight ? 7.8 : row.subline ? 6.8 : 7.3);
+    setTextRGB(row.color);
 
-    doc.setDrawColor(230, 230, 230);
-    doc.setLineWidth(0.2);
-    doc.line(margin, y + (row.highlight ? 7 : 6.5), margin + contentWidth, y + (row.highlight ? 7 : 6.5));
-    y += row.highlight ? 7 : 6.5;
+    const baseline = y + (row.highlight ? 3.9 : row.subline ? 3.1 : 3.5);
+    doc.text(row.label, margin + 2.5, baseline);
+    doc.text(row.val, margin + contentWidth - 32, baseline, { align: 'right' });
+    doc.text(row.pct, margin + contentWidth - 2.5, baseline, { align: 'right' });
+
+    setDrawRGB(COLOR_LINE);
+    doc.setLineWidth(0.15);
+    doc.line(margin, y + rowH, margin + contentWidth, y + rowH);
+    y += rowH;
   });
 
-  y += 7;
+  y += 3.8;
 
-  // --- 2. GASTOS DE CARRETERA ASUMIDOS EN RUTA ---
-  doc.setTextColor(...COLOR_PRIMARY);
-  doc.setFontSize(10.5);
+  // --- BLOQUE 3: CUADRE DE CAJA Y CONCILIACIÓN FINAL ---
+  setTextRGB(COLOR_PRIMARY);
   doc.setFont('helvetica', 'bold');
-  doc.text('2. GASTOS DE RUTA PAGADOS POR AYUDANTE / CHOFER', margin, y);
+  doc.setFontSize(9);
+  doc.text('3. CUADRE DE CAJA Y CONCILIACIÓN FINAL', margin, y);
+  y += 3;
+
+  const boxH = 22.5;
+  doc.setFillColor(250, 250, 252);
+  setDrawRGB(COLOR_LINE);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(margin, y, contentWidth, boxH, 1.5, 1.5, 'FD');
+
+  // Ecuación explícita de cuadre
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.8);
+  setTextRGB(COLOR_DARK);
+  const diffDisplay = roundDiffDisplay(conc.saldoCalculadoRuta - conc.totalEntregado);
+  doc.text(
+    `Verificación: (Ingresos ${formatUSD(conc.ingresosBrutos)} - Egresos Ruta ${formatUSD(conc.egresosRuta)}) - (Ayudante ${formatUSD(conc.entregaAyudante)} + Compañía ${formatUSD(conc.entregaCompania)}) = Delta ${formatUSD(diffDisplay)}`,
+    margin + 2.5,
+    y + 4.3
+  );
+
+  // Badge CUADRE EXACTO / DESCUADRE
+  const badgeText = conc.cuadra
+    ? `CUADRE EXACTO (Delta: ${formatUSD(0)})`
+    : conc.estado === 'SOBRANTE'
+      ? `SOBRANTE EN CAJA (+${formatUSD(conc.delta)})`
+      : `DESCUADRE DE CAJA (${formatUSD(conc.delta)})`;
+  setFillRGB(conc.cuadra ? COLOR_EMERALD_BG : COLOR_ROSE_BG);
+  doc.roundedRect(margin + 2.5, y + 6.2, 64, 4.6, 1, 1, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  setTextRGB(conc.cuadra ? COLOR_EMERALD : COLOR_ROSE);
+  doc.text(badgeText, margin + 4.5, y + 9.4);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  setTextRGB(COLOR_MUTED);
+  doc.text(
+    `Saldo a Liquidar: ${formatUSD(conc.saldoCalculadoRuta)}  |  Total Entregado: ${formatUSD(conc.totalEntregado)}`,
+    margin + contentWidth - 2.5,
+    y + 9.4,
+    { align: 'right' }
+  );
+
+  // Flujo del Socio (4 sub-cajas)
+  const flowY = y + 12.2;
+  const flowColW = (contentWidth - 5) / 4;
+  const flujo = conc.flujoSocio;
+  const flowItems: Array<{ label: string; val: string; color: RGBTuple }> = [
+    {
+      label: 'RECIBIDO EN MANO (AYUDANTE)',
+      val: formatUSD(flujo.recibidoEnManoAyudante),
+      color: COLOR_EMERALD,
+    },
+    {
+      label: 'RETENIDO COMPAÑÍA',
+      val: formatUSD(flujo.retenidoCompania),
+      color: COLOR_DARK,
+    },
+    {
+      label: 'DESCONTADO GASTOS SOCIO',
+      val: `-${formatUSD(flujo.descontadoGastosDirectos)}`,
+      color: COLOR_ROSE,
+    },
+    {
+      label: 'SALDO NETO FINAL SOCIO',
+      val: formatUSD(flujo.saldoNetoFinalConsolidado),
+      color: flujo.saldoNetoFinalConsolidado >= 0 ? COLOR_EMERALD : COLOR_ROSE,
+    },
+  ];
+
+  flowItems.forEach((item, idx) => {
+    const fx = margin + 2.5 + idx * flowColW;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.5);
+    setTextRGB(COLOR_MUTED);
+    doc.text(item.label, fx, flowY + 2.8);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    setTextRGB(item.color);
+    doc.text(item.val, fx, flowY + 7.2);
+  });
+
+  y += boxH + 4;
+
+  // --- BLOQUE 4: DESGLOSE DE GASTOS DE RUTA Y GASTOS DIRECTOS DEL SOCIO ---
+  setTextRGB(COLOR_PRIMARY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('4. DESGLOSE DE GASTOS DE RUTA Y GASTOS DIRECTOS DEL SOCIO', margin, y);
+  y += 3.2;
+
+  // 4A. Tabla Gastos de Ruta
+  doc.setFillColor(65, 65, 65);
+  doc.rect(margin, y, contentWidth, 5, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('Rubro de Carretera (Pagado por Ayudante / Chofer)', margin + 2.5, y + 3.5);
+  doc.text('Total Desembolsado (USD)', margin + contentWidth - 2.5, y + 3.5, { align: 'right' });
   y += 5;
 
-  doc.setFillColor(70, 70, 70);
-  doc.rect(margin, y, contentWidth, 6.5, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Rubro de Carretera', margin + 3, y + 4.5);
-  doc.text('Total Desembolsado (USD)', margin + contentWidth - 3, y + 4.5, { align: 'right' });
-  y += 6.5;
-
   const rutaRows = [
-    { name: 'Combustible Diésel (29.9% de producción)', amount: data.routeData.gastosRutaDetalle.diesel },
-    { name: 'Otros Gastos de Carretera (Chofer, ayudante, peajes, andenes)', amount: data.routeData.gastosRutaDetalle.otrosGastosCarretera },
-    { name: 'Tickets de Terminal / Andén', amount: data.routeData.gastosRutaDetalle.totalTickets },
+    {
+      name: `Combustible Diésel (${er.pctDiesel.toFixed(1)}% de producción bruta)`,
+      amount: er.gastosDiesel,
+    },
+    {
+      name: 'Otros Gastos de Carretera (Chofer, ayudante, peajes, andenes)',
+      amount: er.otrosGastosCarretera,
+    },
+    {
+      name: 'Tickets de Terminal / Andén',
+      amount: er.totalTickets,
+    },
   ];
 
   rutaRows.forEach((r, i) => {
     if (i % 2 === 1) {
-      doc.setFillColor(...COLOR_BG_ROW);
-      doc.rect(margin, y, contentWidth, 5.5, 'F');
+      setFillRGB(COLOR_BG_ROW);
+      doc.rect(margin, y, contentWidth, 4.4, 'F');
     }
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...COLOR_DARK);
-    doc.text(r.name, margin + 3, y + 3.8);
-    doc.text(`$${r.amount.toFixed(2)}`, margin + contentWidth - 3, y + 3.8, { align: 'right' });
-    y += 5.5;
+    doc.setFontSize(7);
+    setTextRGB(COLOR_DARK);
+    doc.text(r.name, margin + 2.5, y + 3.1);
+    doc.text(formatUSD(r.amount), margin + contentWidth - 2.5, y + 3.1, { align: 'right' });
+    y += 4.4;
   });
 
-  // Fila Total Egresos Ruta
-  doc.setFillColor(235, 235, 235);
-  doc.rect(margin, y, contentWidth, 6, 'F');
+  doc.setFillColor(232, 234, 237);
+  doc.rect(margin, y, contentWidth, 4.8, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...COLOR_DARK);
-  doc.text('TOTAL EGRESOS DE RUTA', margin + 3, y + 4.2);
-  doc.text(`$${data.routeData.totalEgresosRuta.toFixed(2)}`, margin + contentWidth - 3, y + 4.2, { align: 'right' });
-  y += 11;
+  doc.setFontSize(7.2);
+  setTextRGB(COLOR_DARK);
+  doc.text('TOTAL EGRESOS DE RUTA', margin + 2.5, y + 3.4);
+  doc.text(formatUSD(er.totalEgresosRuta), margin + contentWidth - 2.5, y + 3.4, {
+    align: 'right',
+  });
+  y += 7;
 
-  // --- 3. GASTOS DIRECTOS DEL SOCIO (8 CATEGORÍAS) ---
-  doc.setTextColor(...COLOR_PRIMARY);
-  doc.setFontSize(10.5);
-  doc.setFont('helvetica', 'bold');
-  doc.text('3. GASTOS E INVERSIONES DEL SOCIO PROPIETARIO (8 CATEGORÍAS)', margin, y);
-  y += 5;
-
-  doc.setFillColor(...COLOR_PRIMARY);
-  doc.rect(margin, y, contentWidth, 6.5, 'F');
+  // 4B. Tabla Gastos Directos del Socio (8 Categorías + Detalle/Fecha/Comprobante)
+  setFillRGB(COLOR_PRIMARY);
+  doc.rect(margin, y, contentWidth, 5.2, 'F');
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
-  doc.text('Categoría', margin + 3, y + 4.5);
-  doc.text('Cant.', margin + 75, y + 4.5, { align: 'center' });
-  doc.text('Costo Total', margin + 115, y + 4.5, { align: 'right' });
-  doc.text('Pagado', margin + 148, y + 4.5, { align: 'right' });
-  doc.text('Saldo Deuda', margin + contentWidth - 3, y + 4.5, { align: 'right' });
-  y += 6.5;
+  doc.setFontSize(7);
+  doc.text('Categoría (8 Rubros del Socio)', margin + 2.5, y + 3.6);
+  doc.text('Cant.', margin + 61, y + 3.6, { align: 'center' });
+  doc.text('Costo Total', margin + 84, y + 3.6, { align: 'right' });
+  doc.text('Pagado', margin + 106, y + 3.6, { align: 'right' });
+  doc.text('Saldo Deuda', margin + 128, y + 3.6, { align: 'right' });
+  doc.text('Detalle / Fecha / Comprobante', margin + 131, y + 3.6);
+  y += 5.2;
 
-  data.ownerExpenses.categories.forEach((cat, i) => {
+  const extraNotasDetalle: string[] = [];
+
+  socioExp.categories.forEach((cat, i) => {
     if (i % 2 === 1) {
-      doc.setFillColor(...COLOR_BG_ROW);
-      doc.rect(margin, y, contentWidth, 5.5, 'F');
+      setFillRGB(COLOR_BG_ROW);
+      doc.rect(margin, y, contentWidth, 4.4, 'F');
     }
-    doc.setFont('helvetica', cat.count > 0 ? 'bold' : 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(...(cat.count > 0 ? COLOR_DARK : COLOR_MUTED));
-    doc.text(cat.name, margin + 3, y + 3.8);
-    doc.text(cat.count.toString(), margin + 75, y + 3.8, { align: 'center' });
-    doc.text(`$${cat.totalAmount.toFixed(2)}`, margin + 115, y + 3.8, { align: 'right' });
-    doc.text(`$${cat.paidAmount.toFixed(2)}`, margin + 148, y + 3.8, { align: 'right' });
+
+    const hasMovement = cat.totalAmount > 0 || cat.count > 0;
+    doc.setFont('helvetica', hasMovement ? 'bold' : 'normal');
+    doc.setFontSize(6.7);
+    setTextRGB(hasMovement ? COLOR_DARK : COLOR_MUTED);
+    doc.text(truncateText(cat.name, 31), margin + 2.5, y + 3.1);
+    doc.text(cat.count.toString(), margin + 61, y + 3.1, { align: 'center' });
+    doc.text(formatUSD(cat.totalAmount), margin + 84, y + 3.1, { align: 'right' });
+    doc.text(formatUSD(cat.paidAmount), margin + 106, y + 3.1, { align: 'right' });
 
     if (cat.pendingBalance > 0) {
-      doc.setTextColor(...COLOR_ROSE);
+      setTextRGB(COLOR_ROSE);
       doc.setFont('helvetica', 'bold');
     }
-    doc.text(`$${cat.pendingBalance.toFixed(2)}`, margin + contentWidth - 3, y + 3.8, { align: 'right' });
+    doc.text(formatUSD(cat.pendingBalance), margin + 128, y + 3.1, { align: 'right' });
 
-    doc.setDrawColor(235, 235, 235);
-    doc.setLineWidth(0.2);
-    doc.line(margin, y + 5.5, margin + contentWidth, y + 5.5);
-    y += 5.5;
+    // Detalle / Fecha / Comprobante para rubros con movimiento > $0
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.1);
+    setTextRGB(hasMovement ? COLOR_DARK : COLOR_MUTED);
+    if (hasMovement) {
+      const detList = cat.detalles || [];
+      let detailStr = `${cat.count} mov. registrado(s)`;
+      if (detList.length > 0) {
+        const d0 = detList[0];
+        const refPart = d0.comprobanteRef ? ` (${d0.comprobanteRef})` : '';
+        detailStr = `${formatDateShortDM(d0.date)} ${d0.description}${refPart}`;
+        if (detList.length > 1) {
+          detailStr = `${detailStr} +${detList.length - 1}`;
+          detList.forEach((d) => {
+            const ref = d.comprobanteRef ? ` [Ref: ${d.comprobanteRef}]` : '';
+            extraNotasDetalle.push(
+              `${cat.name}: ${formatDateDMY(d.date)} - ${d.description}${ref} (${formatUSD(d.totalAmount)})`
+            );
+          });
+        }
+      }
+      doc.text(truncateText(detailStr, 42), margin + 131, y + 3.1);
+    } else {
+      doc.text('Sin movimiento en el período', margin + 131, y + 3.1);
+    }
+
+    setDrawRGB(COLOR_LINE);
+    doc.setLineWidth(0.15);
+    doc.line(margin, y + 4.4, margin + contentWidth, y + 4.4);
+    y += 4.4;
   });
 
   // Fila Total Gastos Socio
-  doc.setFillColor(235, 235, 235);
-  doc.rect(margin, y, contentWidth, 6.5, 'F');
+  doc.setFillColor(232, 234, 237);
+  doc.rect(margin, y, contentWidth, 5, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(...COLOR_DARK);
-  doc.text('TOTAL GASTOS DEL SOCIO', margin + 3, y + 4.5);
+  doc.setFontSize(7);
+  setTextRGB(COLOR_DARK);
+  doc.text('TOTAL GASTOS DEL SOCIO', margin + 2.5, y + 3.5);
+  doc.text(socioExp.cantidadMovimientos.toString(), margin + 61, y + 3.5, { align: 'center' });
+  doc.text(formatUSD(socioExp.totalGastosSocio), margin + 84, y + 3.5, { align: 'right' });
+  doc.text(formatUSD(socioExp.totalPagadoEfectivoTransf), margin + 106, y + 3.5, {
+    align: 'right',
+  });
+  setTextRGB(socioExp.totalDeudasTalleresPendientes > 0 ? COLOR_ROSE : COLOR_DARK);
+  doc.text(formatUSD(socioExp.totalDeudasTalleresPendientes), margin + 128, y + 3.5, {
+    align: 'right',
+  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.2);
+  setTextRGB(COLOR_MUTED);
   doc.text(
-    data.ownerExpenses.categories.reduce((s, c) => s + c.count, 0).toString(),
-    margin + 75,
-    y + 4.5,
-    { align: 'center' }
+    socioExp.totalDeudasTalleresPendientes > 0 ? 'Con saldo pendiente taller' : 'Liquidado 100%',
+    margin + 131,
+    y + 3.5
   );
-  doc.text(`$${data.ownerExpenses.totalGastosSocio.toFixed(2)}`, margin + 115, y + 4.5, { align: 'right' });
-  doc.text(`$${data.ownerExpenses.totalPagadoEfectivoTransf.toFixed(2)}`, margin + 148, y + 4.5, { align: 'right' });
-  doc.setTextColor(...(data.ownerExpenses.totalDeudasTalleresPendientes > 0 ? COLOR_ROSE : COLOR_DARK));
-  doc.text(`$${data.ownerExpenses.totalDeudasTalleresPendientes.toFixed(2)}`, margin + contentWidth - 3, y + 4.5, { align: 'right' });
-  y += 14;
+  y += 6.5;
 
-  // --- PIE Y FIRMAS DE RESPONSABILIDAD ---
-  if (y > pageHeight - 35) {
-    doc.addPage();
-    y = 25;
+  if (extraNotasDetalle.length > 0 && y < pageHeight - 28) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    setTextRGB(COLOR_MUTED);
+    doc.text('Detalle de comprobantes múltiples del socio:', margin, y);
+    y += 3;
+    doc.setFont('helvetica', 'normal');
+    extraNotasDetalle.slice(0, 4).forEach((note) => {
+      if (y < pageHeight - 18) {
+        doc.text(`• ${truncateText(note, 118)}`, margin + 1.5, y);
+        y += 2.8;
+      }
+    });
   }
 
-  doc.setFontSize(7.5);
-  doc.setTextColor(...COLOR_MUTED);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(6.2);
+  setTextRGB(COLOR_MUTED);
   doc.text(
-    '* Reporte emitido bajo el principio de una unidad por socio. Consolida ingresos de boletaje, deducciones de ruta y gastos directos del socio.',
+    'Regla de No-Duplicidad Financiera: Los gastos pagados en carretera por ayudante/chofer ya fueron deducidos en ruta y no se duplican en los rubros del socio.',
     margin,
-    y
+    pageHeight - 14.5
   );
-  y += 4;
-  doc.text(
-    '* Regla de No-Duplicidad Financiera: Mantenimientos liquidados en carretera por el ayudante quedan excluidos de los Gastos del Socio al estar ya deducidos en la entrega neta de ruta.',
-    margin,
-    y
-  );
-  y += 12;
 
-  const halfWidth = contentWidth / 2;
-  doc.setDrawColor(180, 180, 180);
-  doc.setLineWidth(0.4);
-  doc.line(margin + 10, y, margin + halfWidth - 10, y);
-  doc.line(margin + halfWidth + 10, y, margin + contentWidth - 10, y);
+  drawFooter(1, 2);
 
-  doc.setFontSize(8.5);
+  // ============================================================================
+  // PÁGINA 2: ANEXO DE TRAZABILIDAD DIARIA (DÍA 01 AL ÚLTIMO DÍA DEL MES)
+  // ============================================================================
+  doc.addPage();
+
+  setFillRGB(COLOR_PRIMARY);
+  doc.rect(0, 0, pageWidth, 20, 'F');
+  doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...COLOR_DARK);
-  doc.text('SOCIO PROPIETARIO', margin + halfWidth / 2, y + 4.5, { align: 'center' });
-  doc.text('ADMINISTRACIÓN / AUDITORÍA', margin + halfWidth + halfWidth / 2, y + 4.5, { align: 'center' });
-
-  doc.setFontSize(7.5);
+  doc.setFontSize(11.5);
+  doc.text('ANEXO DE TRAZABILIDAD DIARIA (CRONOLOGÍA DEL MES)', pageWidth / 2, 8.5, {
+    align: 'center',
+  });
   doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...COLOR_MUTED);
-  doc.text(`Unidad ${data.busId}`, margin + halfWidth / 2, y + 8.5, { align: 'center' });
-  doc.text('Coo. Vilcabambaturis', margin + halfWidth + halfWidth / 2, y + 8.5, { align: 'center' });
+  doc.setFontSize(8);
+  doc.text(
+    `Cooperativa de Transportes Vilcabambaturis  |  Unidad: ${stmt.busId}  |  Mes Contable: ${stmt.monthFormatted}  |  Período: ${periodoEval}`,
+    pageWidth / 2,
+    15,
+    { align: 'center' }
+  );
 
-  // Guardar archivo
-  doc.save(`Estado_Resultados_${data.busId}_${data.monthStr}.pdf`);
+  let y2 = 25;
+
+  setTextRGB(COLOR_PRIMARY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text(
+    `REGISTRO DIARIO DE OPERACIÓN Y CAJA (${op.diasRegistrados} de ${op.diasEsperados} días registrados)`,
+    margin,
+    y2
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  setTextRGB(COLOR_MUTED);
+  doc.text(
+    `Frecuencias: ${op.frecuenciasRealizadas} real. / ${op.frecuenciasProgramadas} prog. (${op.cumplimientoPct.toFixed(1)}%)`,
+    margin + contentWidth,
+    y2,
+    { align: 'right' }
+  );
+  y2 += 3.5;
+
+  // Columnas: Fecha | Frec. | Prod. Bruta | Egresos Ruta | Ent. Compañía | Ent. Ayudante | Total Entregado | Km Recorridos
+  // Ancho total = 186mm
+  const colWidths = [21, 14, 26, 26, 26, 26, 27, 20]; // sum = 186
+  const colHeaders = [
+    'Fecha',
+    'Frec.',
+    'Prod. Bruta',
+    'Egresos Ruta',
+    'Ent. Compañía',
+    'Ent. Ayudante',
+    'Total Entregado',
+    'Km Recorridos',
+  ];
+  const colAligns: Array<'left' | 'center' | 'right'> = [
+    'left',
+    'center',
+    'right',
+    'right',
+    'right',
+    'right',
+    'right',
+    'right',
+  ];
+
+  const drawTimelineHeader = (ry: number) => {
+    setFillRGB(COLOR_DARK);
+    doc.rect(margin, ry, contentWidth, 6, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    let cx = margin;
+    colHeaders.forEach((h, i) => {
+      const align = colAligns[i];
+      const tx =
+        align === 'right'
+          ? cx + colWidths[i] - 2
+          : align === 'center'
+            ? cx + colWidths[i] / 2
+            : cx + 2;
+      doc.text(h, tx, ry + 4.1, { align });
+      cx += colWidths[i];
+    });
+    return ry + 6;
+  };
+
+  y2 = drawTimelineHeader(y2);
+
+  const timeline: DailyTimelineRow[] = stmt.anexoDiario || [];
+  const rowH = 5.4;
+
+  timeline.forEach((row, idx) => {
+    if (!row.tieneRegistro) {
+      setFillRGB(COLOR_AMBER_BG);
+      doc.rect(margin, y2, contentWidth, rowH, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.6);
+      setTextRGB(COLOR_AMBER);
+      doc.text(formatDateDMY(row.fecha), margin + 2, y2 + 3.7);
+      doc.text(
+        row.mensajeAuditor || 'SIN REGISTRO DE CAJA / PENDIENTE DE AUDITORÍA',
+        margin + colWidths[0] + (contentWidth - colWidths[0]) / 2,
+        y2 + 3.7,
+        { align: 'center' }
+      );
+      setDrawRGB(COLOR_LINE);
+      doc.setLineWidth(0.15);
+      doc.line(margin, y2 + rowH, margin + contentWidth, y2 + rowH);
+      y2 += rowH;
+      return;
+    }
+
+    if (idx % 2 === 1) {
+      setFillRGB(COLOR_BG_ROW);
+      doc.rect(margin, y2, contentWidth, rowH, 'F');
+    }
+
+    const vals = [
+      formatDateDMY(row.fecha),
+      row.frecRealizadas.toString(),
+      formatUSD(row.produccionBruta),
+      formatUSD(row.egresosRuta),
+      formatUSD(row.entregaCompania),
+      formatUSD(row.entregaAyudante),
+      formatUSD(row.totalEntregado),
+      formatKmNumber(row.kmRecorridos),
+    ];
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.7);
+    setTextRGB(COLOR_DARK);
+    let cx = margin;
+    vals.forEach((val, i) => {
+      const align = colAligns[i];
+      if (i === 6) doc.setFont('helvetica', 'bold');
+      else doc.setFont('helvetica', 'normal');
+      const tx =
+        align === 'right'
+          ? cx + colWidths[i] - 2
+          : align === 'center'
+            ? cx + colWidths[i] / 2
+            : cx + 2;
+      doc.text(val, tx, y2 + 3.7, { align });
+      cx += colWidths[i];
+    });
+
+    setDrawRGB(COLOR_LINE);
+    doc.setLineWidth(0.15);
+    doc.line(margin, y2 + rowH, margin + contentWidth, y2 + rowH);
+    y2 += rowH;
+  });
+
+  // Fila final de TOTALES (cuadra exactamente con Página 1)
+  const tot = stmt.totalesAnexo;
+  setFillRGB(COLOR_PRIMARY);
+  doc.rect(margin, y2, contentWidth, 6.4, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+
+  const totVals = [
+    'TOTALES',
+    tot.frecRealizadas.toString(),
+    formatUSD(tot.produccionBruta),
+    formatUSD(tot.egresosRuta),
+    formatUSD(tot.entregaCompania),
+    formatUSD(tot.entregaAyudante),
+    formatUSD(tot.totalEntregado),
+    formatKmNumber(tot.kmRecorridos),
+  ];
+
+  let txPos = margin;
+  totVals.forEach((val, i) => {
+    const align = colAligns[i];
+    const tx =
+      align === 'right'
+        ? txPos + colWidths[i] - 2
+        : align === 'center'
+          ? txPos + colWidths[i] / 2
+          : txPos + 2;
+    doc.text(val, tx, y2 + 4.3, { align });
+    txPos += colWidths[i];
+  });
+  y2 += 9.5;
+
+  // Resumen de consistencia al pie del anexo
+  setFillRGB(COLOR_BG_CARD);
+  doc.roundedRect(margin, y2, contentWidth, 9.5, 1.5, 1.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  setTextRGB(COLOR_PRIMARY);
+  doc.text('VERIFICACIÓN DE CONSISTENCIA ANEXO vs. RESUMEN EJECUTIVO (PÁGINA 1):', margin + 2.5, y2 + 4);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.8);
+  setTextRGB(COLOR_DARK);
+  doc.text(
+    `Prod. Bruta: ${formatUSD(tot.produccionBruta)}  |  Egresos Ruta: ${formatUSD(tot.egresosRuta)}  |  Total Entregado: ${formatUSD(tot.totalEntregado)}  |  Utilidad Neta Socio: ${formatUSD(er.utilidadNetaFinal)}`,
+    margin + 2.5,
+    y2 + 7.7
+  );
+
+  // Espacio para firmas de conformidad en Página 2
+  const sigLineY = Math.max(y2 + 25, pageHeight - 26);
+  const sigW = (contentWidth - 24) / 2;
+
+  setDrawRGB(COLOR_DARK);
+  doc.setLineWidth(0.3);
+  doc.line(margin + 4, sigLineY, margin + 4 + sigW, sigLineY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  setTextRGB(COLOR_DARK);
+  doc.text('Socio Propietario', margin + 4 + sigW / 2, sigLineY + 4, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  setTextRGB(COLOR_MUTED);
+  doc.text(`Unidad ${stmt.busId} • Conforme Liquidación Neta`, margin + 4 + sigW / 2, sigLineY + 7.5, {
+    align: 'center',
+  });
+
+  const rightSigX = margin + contentWidth - 4 - sigW;
+  setDrawRGB(COLOR_DARK);
+  doc.line(rightSigX, sigLineY, rightSigX + sigW, sigLineY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  setTextRGB(COLOR_DARK);
+  doc.text('Administración / Auditoría', rightSigX + sigW / 2, sigLineY + 4, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  setTextRGB(COLOR_MUTED);
+  doc.text('Control Operativo y Conciliación', rightSigX + sigW / 2, sigLineY + 7.5, {
+    align: 'center',
+  });
+
+  drawFooter(2, 2);
+
+  return doc;
+}
+
+export async function generateOwnerIncomeStatementPDF(data: OwnerIncomeStatementData): Promise<void> {
+  const doc = await buildOwnerIncomeStatementDocument(data);
+  const cleanBus = data.busId.replace(/\s+/g, '-');
+  const fileName = `Estado_Resultados_${cleanBus}_${data.monthStr}.pdf`;
+  doc.save(fileName);
 }

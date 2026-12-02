@@ -13,6 +13,8 @@
  *   7. TABLA POR DÍA + DETALLE (páginas siguientes)
  */
 
+import { formatUSD, DailyTimelineRow } from './monthly-audit-statement';
+
 const COLORS = {
   primary: [145, 45, 38] as const,     // #912D26
   dark: [58, 58, 58] as const,         // #3A3A3A
@@ -20,6 +22,7 @@ const COLORS = {
   white: [255, 255, 255] as const,
   lightRed: [245, 235, 234] as const,
   green: [34, 139, 34] as const,
+  red: [185, 28, 28] as const,
   amber: [180, 120, 20] as const,      // For mid-range indicators
 };
 
@@ -29,7 +32,7 @@ function formatDate(dateStr: string): string {
 }
 
 function formatMoney(val: number): string {
-  return `S/ ${val.toFixed(2)}`;
+  return formatUSD(val);
 }
 
 function formatPct(val: number): string {
@@ -48,6 +51,7 @@ interface DailySummary {
   totalTickets: number;
   totalCajaComun: number;
   totalSobrante: number;
+  totalEgresosRuta?: number;
   frecProgramadas?: number;
   frecRealizadas?: number;
   frecNoRealizadas?: number;
@@ -64,6 +68,7 @@ interface ReportData {
   startDate: string;
   endDate: string;
   dailySummaries: DailySummary[];
+  estadoResultadosIntegral?: { anexoDiario?: DailyTimelineRow[] };
   totals: {
     production: number;
     gastos: number;
@@ -131,7 +136,7 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
 
   const addText = (text: string, x: number, yy: number, opts: {
     size?: number;
-    color?: readonly number[];
+    color?: readonly [number, number, number];
     bold?: boolean;
     align?: 'left' | 'center' | 'right';
     maxWidth?: number;
@@ -139,19 +144,20 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
     const { size = 10, color = COLORS.dark, bold = false, align = 'left', maxWidth } = opts;
     doc.setFontSize(size);
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
-    doc.setTextColor(...color);
+    doc.setTextColor(color[0], color[1], color[2]);
     const lines = maxWidth
       ? doc.splitTextToSize(text, maxWidth)
       : [text];
     lines.forEach((line: string, i: number) => {
-      const xPos = align === 'center' ? ml + cw / 2 : x;
+      const xPos = x;
       doc.text(line, xPos, yy + i * (size * 0.35), { align });
     });
     return lines.length * size * 0.35;
   };
 
-  const addLine = (x1: number, x2: number, yy: number, color?: readonly number[]) => {
-    doc.setDrawColor(...(color || COLORS.plata));
+  const addLine = (x1: number, x2: number, yy: number, color?: readonly [number, number, number]) => {
+    const c = color || COLORS.plata;
+    doc.setDrawColor(c[0], c[1], c[2]);
     doc.setLineWidth(0.3);
     doc.line(x1, yy, x2, yy);
   };
@@ -160,7 +166,7 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
   const cardH = 18;
   const gap = 3;
 
-  const drawCard = (cx: number, cy: number, cw2: number, label: string, value: string, valueColor: readonly number[]) => {
+  const drawCard = (cx: number, cy: number, cw2: number, label: string, value: string, valueColor: readonly [number, number, number]) => {
     doc.setFillColor(...COLORS.lightRed);
     doc.roundedRect(cx, cy, cw2, cardH, 2, 2, 'F');
     addText(label, cx + 3, cy + 4, { size: 6.5, color: COLORS.dark });
@@ -174,7 +180,7 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
     y += 3;
   };
 
-  const drawCardRow = (cards: { label: string; value: string; color: readonly number[] }[], cols: number) => {
+  const drawCardRow = (cards: { label: string; value: string; color: readonly [number, number, number] }[], cols: number) => {
     const cardW = (cw - gap * (cols - 1)) / cols;
     cards.forEach((card, i) => {
       const cx = ml + i * (cardW + gap);
@@ -184,10 +190,10 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
   };
 
   // Color helper for percentages: green >= 80%, amber >= 60%, red < 60%
-  const pctColor = (pct: number): readonly number[] => {
+  const pctColor = (pct: number): readonly [number, number, number] => {
     if (pct >= 0.8) return COLORS.green;
     if (pct >= 0.6) return COLORS.amber;
-    return [220, 50, 50];
+    return [220, 50, 50] as const;
   };
 
   // ==================== HEADER ====================
@@ -248,7 +254,7 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
   drawCardRow(opCards, 4);
   const opCards2 = [
     { label: 'Frec. Realizadas', value: `${frecReal}`, color: COLORS.green },
-    { label: 'No Realizadas', value: `${frecNoReal}`, color: frecNoReal > 0 ? [220, 50, 50] : COLORS.dark },
+    { label: 'No Realizadas', value: `${frecNoReal}`, color: frecNoReal > 0 ? ([220, 50, 50] as const) : COLORS.dark },
     { label: 'Ing. Especiales', value: `${frecEsp}`, color: COLORS.amber },
     { label: 'Cumplimiento', value: formatPct(cumplimiento), color: pctColor(cumplimiento) },
   ];
@@ -278,7 +284,7 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
 
   // ==================== 2. RESULTADO FINANCIERO ====================
   drawBlockTitle('2. RESULTADO FINANCIERO - Cuanto quedo?');
-  const ingCards: { label: string; value: string; color: readonly number[] }[] = [
+  const ingCards: { label: string; value: string; color: readonly [number, number, number] }[] = [
     { label: 'Total Ingresos', value: formatMoney(totalIngresos), color: COLORS.primary },
     { label: 'Efectivo Ruta', value: formatMoney(efectivoRuta), color: COLORS.dark },
     { label: 'Caja Comun', value: formatMoney(t.cajaComun), color: COLORS.dark },
@@ -335,15 +341,15 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
   y += 4;
 
   if (cuadra) {
-    addText('[✓] CUADRE EXACTO (Delta: S/ 0.00) - Total entregado coincide con saldo a liquidar', ml, y, {
+    addText(`[✓] CUADRE EXACTO (Delta: ${formatUSD(0)}) - Total entregado coincide con saldo a liquidar`, ml, y, {
       size: 7.5, color: COLORS.green, bold: true,
     });
   } else if (delta > 0) {
-    addText(`[▲] SOBRANTE DE CAJA: +S/ ${delta.toFixed(2)} - Se entrego mas dinero del calculado`, ml, y, {
+    addText(`[▲] SOBRANTE DE CAJA: +${formatUSD(delta)} - Se entrego mas dinero del calculado`, ml, y, {
       size: 7.5, color: COLORS.green, bold: true,
     });
   } else {
-    addText(`[⚠] FALTANTE / DESCUADRE: -S/ ${Math.abs(delta).toFixed(2)} - Falta dinero por entregar`, ml, y, {
+    addText(`[⚠] FALTANTE / DESCUADRE: -${formatUSD(Math.abs(delta))} - Falta dinero por entregar`, ml, y, {
       size: 7.5, color: [220, 50, 50], bold: true,
     });
   }
@@ -363,13 +369,14 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
 
   // Columns: Fecha | Prod. | Gastos | E.Compa | E.Ayuda | Total Ent | Km
   const colWidths = [22, 28, 26, 28, 28, 28, 20]; // sum = 180
-  const colLabels = ['Fecha', 'Produccion', 'Gastos', 'E. Compania', 'E. Ayudante', 'Total Ent.', 'Km'];
+  const colLabels = ['Fecha', 'Produccion', 'Egresos Ruta', 'E. Compania', 'E. Ayudante', 'Total Ent.', 'Km'];
   const colAlign: ('left' | 'right')[] = ['left', 'right', 'right', 'right', 'right', 'right', 'right'];
 
   const drawTableRow = (values: string[], isHeader: boolean, isAlt: boolean) => {
     const rowH = isHeader ? 7 : 6;
     if (isAlt || isHeader) {
-      doc.setFillColor(...(isHeader ? COLORS.dark : COLORS.lightRed));
+      const bg = isHeader ? COLORS.dark : COLORS.lightRed;
+      doc.setFillColor(bg[0], bg[1], bg[2]);
       let rx = ml;
       colWidths.forEach(cwi => { doc.rect(rx, y - 3, cwi, rowH, 'F'); rx += cwi; });
     }
@@ -388,23 +395,55 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
   drawTableRow(colLabels, true, false);
   y += 2;
 
-  data.dailySummaries.forEach((day, idx) => {
-    if (y + 20 > pageH - footerY) {
-      doc.addPage();
-      y = minY;
-      drawTableRow(colLabels, true, false);
-      y += 2;
-    }
-    drawTableRow([
-      formatDate(day.date),
-      formatMoney(day.totalProduction),
-      formatMoney(day.totalGastos),
-      formatMoney(day.totalEntregaCompania),
-      formatMoney(day.totalEntregaAyudante),
-      formatMoney(day.totalEntregaCompania + day.totalEntregaAyudante),
-      day.totalKm.toFixed(0),
-    ], false, idx % 2 === 0);
-  });
+  const timelineRows = data.estadoResultadosIntegral?.anexoDiario;
+  if (timelineRows && timelineRows.length > 0) {
+    timelineRows.forEach((row, idx) => {
+      if (y + 20 > pageH - footerY) {
+        doc.addPage();
+        y = minY;
+        drawTableRow(colLabels, true, false);
+        y += 2;
+      }
+      if (!row.tieneRegistro) {
+        doc.setFillColor(254, 243, 199);
+        doc.rect(ml, y - 3, cw, 6, 'F');
+        addText(formatDate(row.fecha), ml + 2, y + 1.5, { size: 7, color: [146, 64, 14], bold: true });
+        addText('SIN REGISTRO DE CAJA / PENDIENTE DE AUDITORIA', ml + colWidths[0] + (cw - colWidths[0]) / 2, y + 1.5, {
+          size: 6.5, color: [146, 64, 14], bold: true, align: 'center',
+        });
+        y += 7;
+        return;
+      }
+      drawTableRow([
+        formatDate(row.fecha),
+        formatMoney(row.produccionBruta),
+        formatMoney(row.egresosRuta),
+        formatMoney(row.entregaCompania),
+        formatMoney(row.entregaAyudante),
+        formatMoney(row.totalEntregado),
+        row.kmRecorridos.toFixed(0),
+      ], false, idx % 2 === 0);
+    });
+  } else {
+    data.dailySummaries.forEach((day, idx) => {
+      if (y + 20 > pageH - footerY) {
+        doc.addPage();
+        y = minY;
+        drawTableRow(colLabels, true, false);
+        y += 2;
+      }
+      const dayEgresos = day.totalEgresosRuta ?? (day.totalGastos + (day.totalTickets || 0));
+      drawTableRow([
+        formatDate(day.date),
+        formatMoney(day.totalProduction),
+        formatMoney(dayEgresos),
+        formatMoney(day.totalEntregaCompania),
+        formatMoney(day.totalEntregaAyudante),
+        formatMoney(day.totalEntregaCompania + day.totalEntregaAyudante),
+        day.totalKm.toFixed(0),
+      ], false, idx % 2 === 0);
+    });
+  }
 
   // TOTALS row
   addLine(ml, w - mr, y - 1);
@@ -415,7 +454,7 @@ export async function generateReportPDF(data: ReportData): Promise<Blob> {
   [
     'TOTAL',
     formatMoney(t.production),
-    formatMoney(t.gastos),
+    formatMoney(t.gastos + t.tickets),
     formatMoney(t.entregaCompania),
     formatMoney(t.entregaAyudante),
     formatMoney(t.entregaCompania + t.entregaAyudante),

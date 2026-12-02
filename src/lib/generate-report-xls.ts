@@ -59,7 +59,7 @@ export async function generateExecutiveReportXLS(data: any): Promise<void> {
     { "CONCEPTO": "Kilómetros Recorridos Totales", "VALOR": `${kmTotal.toFixed(1)} km` },
     { "CONCEPTO": "Gasto en Diésel / Combustible", "VALOR": dieselTotal },
     { "CONCEPTO": "% Diésel sobre Producción", "VALOR": `${Number(pctDiesel).toFixed(1)}%` },
-    { "CONCEPTO": "Rendimiento Operativo", "VALOR": `S/ ${Number(ingPorKm).toFixed(2)} por km` },
+    { "CONCEPTO": "Rendimiento Operativo", "VALOR": `${Number(ingPorKm).toFixed(2)} por km` },
     { "CONCEPTO": "Frecuencias Operadas", "VALOR": `${frecReal} realizadas de ${frecProg} programadas` },
     { "CONCEPTO": "Días Registrados en Período", "VALOR": `${recFound} encontrados de ${recExp} días calendario` },
   ];

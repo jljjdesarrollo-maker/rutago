@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { DAILY_RECORD_LIST_SELECT } from '@/lib/canonical-record-payload';
+import { buildMonthlyAuditStatement, isDieselExpenseDescription, roundCurrency2 } from '@/lib/monthly-audit-statement';
 
 export async function GET(req: NextRequest) {
   try {
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
       sunday.setDate(monday.getDate() + 6);
       startDate = monday.toISOString().split('T')[0];
       endDate = sunday.toISOString().split('T')[0];
-    } else if (type === 'mensual' || type === 'conductor' || type === 'monthly') {
+    } else if (type === 'mensual' || type === 'conductor' || type === 'monthly' || type === 'estado-resultados') {
       const yearParam = url.searchParams.get('year');
       let yStr = '';
       let mStr = '';
@@ -201,15 +202,13 @@ export async function GET(req: NextRequest) {
       // Frecuencias programadas = realizadas + no realizadas + ingresos especiales (lo que realmente se registró ese día)
       // Fallback: si no hay datos con tipo, usar conteo de tabla Frecuencia por VT
       const frecConTipo = tripsAll.filter(t => t.tipo && t.tipo !== 'frecuencia').length;
+      const vtFallback = recs.reduce((s, r) => s + (vtFrecCounts[r.vtCode || ''] || 0), 0);
       const frecProgramadas = frecConTipo > 0
         ? frecRealizadas + frecNoRealizadas + frecIngresoEspecial
-        : recs.reduce((s, r) => s + (vtFrecCounts[r.vtCode || ''] || 0), 0);
+        : (vtFallback > 0 ? vtFallback : frecRealizadas);
       const dayExpenses = recs.flatMap(r => r.expenses || []);
       const dayDieselGasto = dayExpenses
-        .filter(e => {
-          const desc = (e.description || "").toLowerCase();
-          return desc.includes("diesel") || desc.includes("diésel") || desc.includes("combustible");
-        })
+        .filter(e => isDieselExpenseDescription(e.description))
         .reduce((s, e) => s + (e.amount || 0), 0);
       const dayPctDiesel = totalProduction > 0 ? (dayDieselGasto / totalProduction) * 100 : 0;
       const dayIngresoPorKm = totalKm > 0 ? totalProduction / totalKm : 0;
@@ -230,9 +229,12 @@ export async function GET(req: NextRequest) {
         totalTickets,
         totalCajaComun,
         totalSobrante,
+        efectivoRuta: roundCurrency2(totalProduction - totalCajaComun - totalSobrante),
+        totalEgresosRuta: roundCurrency2(totalGastos + totalTickets),
         dieselGasto: dayDieselGasto,
         pctDiesel: dayPctDiesel,
         ingresoPorKm: dayIngresoPorKm,
+        dieselPorKm: totalKm > 0 ? dayDieselGasto / totalKm : 0,
         totalEntregado: dayTotalEntregado,
         saldoALiquidar: daySaldoALiquidar,
         cuadreDelta: dayCuadreDelta,
@@ -271,19 +273,18 @@ export async function GET(req: NextRequest) {
     // Gasto de Diésel / Combustible
     const allExpenses = records.flatMap(r => r.expenses || []);
     const dieselGasto = allExpenses
-      .filter(e => {
-        const desc = (e.description || "").toLowerCase();
-        return desc.includes("diesel") || desc.includes("diésel") || desc.includes("combustible");
-      })
+      .filter(e => isDieselExpenseDescription(e.description))
       .reduce((s, e) => s + (e.amount || 0), 0);
     const pctDiesel = totalProduction > 0 ? (dieselGasto / totalProduction) * 100 : 0;
     const ingresoPorKm = totalKm > 0 ? totalProduction / totalKm : 0;
+    const dieselPorKm = totalKm > 0 ? dieselGasto / totalKm : 0;
 
     // Motivos de pérdida (no realizadas)
     const allTrips = records.flatMap(r => r.trips);
     const motivosMap: Record<string, number> = {};
     allTrips.filter(t => t.tipo === 'no_realizada' && t.motivo).forEach(t => {
-      motivosMap[t.motivo] = (motivosMap[t.motivo] || 0) + 1;
+      const mKey = t.motivo as string;
+      motivosMap[mKey] = (motivosMap[mKey] || 0) + 1;
     });
     const motivosPerdida = Object.entries(motivosMap).map(([motivo, count]) => ({ motivo, count })).sort((a, b) => b.count - a.count);
 
@@ -308,23 +309,102 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const totalCajaComun = records.reduce((s, r) => s + r.cajaComun, 0);
+    const totalSobrante = records.reduce((s, r) => s + (r.sobrante || 0), 0);
+    const totalFrecNoRealizadas = dailySummaries.reduce((s, d) => s + d.frecNoRealizadas, 0);
+    const totalFrecIngresoEspecial = dailySummaries.reduce((s, d) => s + d.frecIngresoEspecial, 0);
+    const totalEgresosRuta = roundCurrency2(totalGastos + totalTickets);
+    const efectivoRuta = roundCurrency2(totalProduction - totalCajaComun - totalSobrante);
+    const otrosGastosCarretera = roundCurrency2(Math.max(0, totalGastos - dieselGasto));
+
+    let ownerExpensesRows: Array<{
+      id: string;
+      busId: string;
+      expenseDate: string;
+      category: string;
+      description: string;
+      provider: string | null;
+      totalAmount: number;
+      paidAmount: number;
+      pendingBalance: number;
+      paymentMethod: string;
+      comprobanteRef: string | null;
+      status: string;
+    }> = [];
+
+    if (startDate && endDate) {
+      const expenseWhere: Record<string, unknown> = {
+        expenseDate: { gte: startDate, lte: endDate },
+        status: { not: 'ANULADO' },
+      };
+      if (cleanBusNum) {
+        expenseWhere.busId = {
+          in: [`BUS-${cleanBusNum}`, `Bus ${cleanBusNum}`, cleanBusNum, busId].filter(Boolean),
+        };
+      }
+      ownerExpensesRows = await db.ownerExpense.findMany({
+        where: expenseWhere,
+        orderBy: { expenseDate: 'asc' },
+        select: {
+          id: true,
+          busId: true,
+          expenseDate: true,
+          category: true,
+          description: true,
+          provider: true,
+          totalAmount: true,
+          paidAmount: true,
+          pendingBalance: true,
+          paymentMethod: true,
+          comprobanteRef: true,
+          status: true,
+        },
+      });
+    }
+
+    const monthStrForStatement =
+      month && month.includes('-')
+        ? month
+        : startDate
+          ? startDate.slice(0, 7)
+          : new Date().toISOString().slice(0, 7);
+
+    const resolvedBusLabel = cleanBusNum ? `BUS-${cleanBusNum}` : busId || 'BUS-01';
+    const estadoResultadosIntegral = buildMonthlyAuditStatement({
+      busId: resolvedBusLabel,
+      monthStr: monthStrForStatement,
+      startDate: startDate || `${monthStrForStatement}-01`,
+      endDate: endDate || `${monthStrForStatement}-30`,
+      records,
+      vtFrecCounts,
+      ownerExpenses: ownerExpensesRows,
+      allowBus01DemoSamples:
+        (!cleanBusNum || cleanBusNum === '01') &&
+        (!effectiveSocioId || effectiveSocioId === 'TODOS'),
+    });
+
     return NextResponse.json({
       type,
       startDate,
       endDate,
       dailySummaries,
+      estadoResultadosIntegral,
       totals: {
         production: totalProduction,
+        efectivoRuta,
         gastos: totalGastos,
+        otrosGastosCarretera,
+        totalEgresosRuta,
         km: totalKm,
         entregaCompania: totalEntregaCompania,
         entregaAyudante: totalEntregaAyudante,
         tickets: totalTickets,
-        cajaComun: records.reduce((s, r) => s + r.cajaComun, 0),
-        sobrante: records.reduce((s, r) => s + (r.sobrante || 0), 0),
+        cajaComun: totalCajaComun,
+        sobrante: totalSobrante,
         dieselGasto,
         pctDiesel,
         ingresoPorKm,
+        dieselPorKm,
         totalEntregado,
         saldoALiquidar,
         cuadreDelta,
@@ -337,15 +417,14 @@ export async function GET(req: NextRequest) {
         missingDates,
         frecProgramadas: totalFrecProgramadas,
         frecRealizadas: totalFrecRealizadas,
-        frecNoRealizadas: dailySummaries.reduce((s, d) => s + d.frecNoRealizadas, 0),
-        frecIngresoEspecial: dailySummaries.reduce((s, d) => s + d.frecIngresoEspecial, 0),
+        frecNoRealizadas: totalFrecNoRealizadas,
+        frecIngresoEspecial: totalFrecIngresoEspecial,
         motivosPerdida,
-        // Derived KPIs
         asistencia: daysInPeriod > 0 ? daysWorked / daysInPeriod : 0,
         cumplimiento: totalFrecProgramadas > 0 ? totalFrecRealizadas / totalFrecProgramadas : 0,
         ingresoPorFrecuencia: totalFrecRealizadas > 0 ? totalProduction / totalFrecRealizadas : 0,
         ingresoPorDia: daysWorked > 0 ? totalProduction / daysWorked : 0,
-        utilidadNeta: totalProduction - totalGastos - records.reduce((s, r) => s + r.tickets, 0),
+        utilidadNeta: totalProduction - totalGastos - totalTickets,
       },
       conductorNames,
     });

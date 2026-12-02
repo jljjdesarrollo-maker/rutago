@@ -6948,8 +6948,8 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 
 ### 📊 41. Propuesta y Especificación Técnica: Estado de Resultados Integral de 2 Páginas, Auditoría Operativa y Fuente Única de Verdad Backend (v3.61.84)
 * **Fecha:** 2026-12-01
-* **Versión Planificada:** `v3.61.84`
-* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE IMPLEMENTACIÓN)**
+* **Versión Oficial:** `v3.61.84`
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO AL 100% (283 tests aprobados en 41 suites) Y DESPLEGADO**
 * **Diagnóstico y Discrepancias Detectadas entre PDFs:**
   1. `src/lib/generate-owner-income-pdf.ts`:
      - Línea 121 mostraba texto duro `"Ingresos Brutos de Boletaje (195 Frecuencias)"`, ignorando el conteo operativo real (ej. `182` realizadas de `188` programadas en `BUS-10` noviembre 2026).
@@ -6976,3 +6976,13 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
      - Estandarización a USD `$0,000.00`, inclusión de `Egresos Ruta = gastos + tickets`, filas ámbar para días sin registro y corrección de las 3 firmas superpuestas en Página 2.
   6. `tests/estado-resultados-integral-2p.test.ts`, `package.json` & `src/components/transport/HomeScreenVT.tsx`:
      - Actualización a `v3.61.84` y suite de pruebas unitarias certificando todas las fórmulas financieras, de auditoría, No-Duplicidad y cuadre Página 1 = Página 2.
+
+* **Certificación Técnica (`v3.61.84`):**
+  - **Pruebas Unitarias (`bun test`):** **283 de 283 pruebas aprobadas al 100%** (0 fallos, 1,699 aserciones verificadas) en 41 suites, incluyendo las 5 pruebas integrales nuevas en `tests/estado-resultados-integral-2p.test.ts`:
+    1. Unificación operativa de frecuencias reales (`182/188 = 96.8%`, `6` especiales) y auditoría de días faltantes (`29/30`, detección exacta de `2026-11-18`).
+    2. Cálculo dinámico de `% Diésel` sobre producción bruta (`33.6% = $3,300.00 / $9,832.78`) y métricas físicas (`$/km`, `Diésel/km`, `$/frec`, `$/día`).
+    3. Regla de No-Duplicidad Financiera, Cuadre Matemático Exacto (`Delta = $0.00`) y Resumen de Flujo del Socio.
+    4. Anexo de Trazabilidad Diaria (Página 2) del día `01` al último día del mes con filas faltantes resaltadas en ámbar (`SIN REGISTRO DE CAJA / PENDIENTE DE AUDITORÍA`) y totales idénticos al centavo frente a Página 1.
+    5. Estandarización monetaria USD (`$0,000.00`) y generación real con `jsPDF` de exactamente 2 páginas libres de números duros (`195`, `29.9%`, `S/`).
+  - **TypeScript Strict, ESLint & Next.js Build:** Cero errores de tipado en todos los módulos de reportes, `eslint` limpio (0 errores/warnings) y compilación de producción `next build` aprobada (`Compiled successfully in 28.6s`).
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.84.md`.
