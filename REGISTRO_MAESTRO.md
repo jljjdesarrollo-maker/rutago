@@ -6942,3 +6942,37 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test tests/`):** **278 de 278 pruebas aprobadas al 100%** (0 fallos, 1,632 aserciones verificadas) en 40 suites.
   - **Transpilación TSX/TS:** Validada sin errores de sintaxis en los 5 archivos modificados.
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.83.md`.
+
+
+---
+
+### 📊 41. Propuesta y Especificación Técnica: Estado de Resultados Integral de 2 Páginas, Auditoría Operativa y Fuente Única de Verdad Backend (v3.61.84)
+* **Fecha:** 2026-12-01
+* **Versión Planificada:** `v3.61.84`
+* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE IMPLEMENTACIÓN)**
+* **Diagnóstico y Discrepancias Detectadas entre PDFs:**
+  1. `src/lib/generate-owner-income-pdf.ts`:
+     - Línea 121 mostraba texto duro `"Ingresos Brutos de Boletaje (195 Frecuencias)"`, ignorando el conteo operativo real (ej. `182` realizadas de `188` programadas en `BUS-10` noviembre 2026).
+     - Línea 213 mostraba texto duro `"Combustible Diésel (29.9% de producción)"`, en lugar de calcular dinámicamente `(diesel / totalProduccionBruta) * 100` (ej. `$3,300.00 / $9,832.78 = 33.6%`).
+     - Formateo monetario sin separadores de miles (`$9832.78` en lugar de USD `$9,832.78`).
+     - Reporte limitado a 1 página sin KPIs de auditoría operativa, días faltantes, desglose `Efectivo Ruta` vs. `Caja Común`, bloque de cuadre de caja, detalle de gastos del socio ni Anexo de Trazabilidad Diaria.
+  2. `src/components/socio/OwnerIncomeStatementModal.tsx`:
+     - Leía `data.operational?.totalRealizadas` (campo ausente en `/api/reports`), cayendo al fallback duro `195`; calculaba `efectivoRuta = production - cajaComun` omitiendo `sobrante`; y conservaba un fallback estático de agosto.
+  3. `src/app/api/reports/route.ts` & `src/lib/generate-report-pdf.ts`:
+     - `generate-report-pdf.ts` y `generate-report-xls.ts` mantenían símbolo `S/` en lugar de USD `$0,000.00`; la tabla diaria omitía días sin registro y mostraba `totalGastos` en vez de `totalGastos + totalTickets`; y las 3 firmas de Página 2 se superponían en el centro por `align: "center"` forzado a `ml + cw / 2`.
+* **Cambios Planificados (Arquitectura SSOT Backend):**
+  1. `src/lib/monthly-audit-statement.ts` (Nuevo módulo puro backend — Única Fuente de Verdad):
+     - Consolida en servidor `DailyRecord` (con `trips`, `expenses`, `frecuencia`, `busVT`) + `OwnerExpense` (aplicando estrictamente la Regla de No-Duplicidad Financiera y excluyendo `ANULADO` y demos fuera de `BUS-01`).
+     - Calcula dinámicamente `efectivoRuta = production - cajaComun - sobrante`, `totalEgresosRuta = totalGastos + totalTickets`, `pctDiesel = (diesel / production) * 100`, `dieselPorKm`, `cumplimientoPct`, `cuadreDelta`, detalle de comprobantes por categoría del socio `> $0` y la línea temporal completa del día `01` al último día del mes (marcando faltantes con `SIN REGISTRO DE CAJA / PENDIENTE DE AUDITORÍA`) con totales idénticos entre Página 1 y Página 2.
+  2. `src/app/api/reports/route.ts`:
+     - Expone el bloque unificado `estadoResultadosIntegral` desde `monthly-audit-statement.ts` para consultas mensuales (`mensual` / `monthly` / `estado-resultados`), además de `efectivoRuta`, `totalEgresosRuta` y `dieselPorKm` en `dailySummaries` y `totals`.
+  3. `src/lib/generate-owner-income-pdf.ts`:
+     - Rediseño completo a PDF integral autosuficiente de **2 páginas** en formato USD `$0,000.00`:
+       - **Página 1:** Encabezado institucional + Bloque 1 (Auditoría Operativa con alerta de fechas faltantes, Frecuencias Programadas/Realizadas/No Realizadas/% Cumplimiento/Ingresos Especiales y Eficiencia Física $/km, Diésel/km, $/Frec, $/Día) + Bloque 2 (Estado de Resultados Integral con sublíneas Efectivo Ruta vs. Caja Común y Utilidad Neta Final) + Bloque 3 (Cuadre de Caja `Delta` + Resumen de Flujo para el Socio) + Bloque 4 (Gastos de Ruta con % diésel dinámico + Tabla 8 Categorías del Socio con detalle/fecha/comprobante).
+       - **Página 2:** Anexo de Trazabilidad Diaria del `01` al último día del mes (`Fecha | Frec. | Prod. Bruta | Egresos Ruta | Ent. Compañía | Ent. Ayudante | Total Entregado | Km Recorridos`), días faltantes resaltados en ámbar suave, fila final `TOTALES` idéntica a Página 1 y firmas de Socio Propietario y Administración / Auditoría.
+  4. `src/components/socio/OwnerIncomeStatementModal.tsx`:
+     - Consume directamente el payload unificado del backend (eliminando números duros `195`, `29.9%` y fallback estático), mostrando auditoría operativa, cuadre de caja y resumen de flujo en vista previa antes de descargar el PDF de 2 páginas.
+  5. `src/lib/generate-report-pdf.ts` & `src/lib/generate-report-xls.ts`:
+     - Estandarización a USD `$0,000.00`, inclusión de `Egresos Ruta = gastos + tickets`, filas ámbar para días sin registro y corrección de las 3 firmas superpuestas en Página 2.
+  6. `tests/estado-resultados-integral-2p.test.ts`, `package.json` & `src/components/transport/HomeScreenVT.tsx`:
+     - Actualización a `v3.61.84` y suite de pruebas unitarias certificando todas las fórmulas financieras, de auditoría, No-Duplicidad y cuadre Página 1 = Página 2.
