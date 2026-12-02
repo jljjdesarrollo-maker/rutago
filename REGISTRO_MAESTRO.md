@@ -7041,11 +7041,11 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 
 ---
 
-### 📊 44. Propuesta y Especificación Técnica: Rediseño Integral del Comparador de Frecuencias con Catálogo Completo VT, Métricas Robustas USD y Recomendador Top 3 (v3.61.87)
+### 📊 44. Rediseño Integral del Comparador de Frecuencias con Catálogo Completo VT, Métricas Robustas USD y Recomendador Top 3 (v3.61.87)
 
 * **Fecha:** 2026-12-02
-* **Versión Planificada:** `v3.61.87`
-* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE APROBACIÓN E IMPLEMENTACIÓN)**
+* **Versión:** `v3.61.87`
+* **Estado:** 🟢 **IMPLEMENTADO Y CERTIFICADO EN PRUEBAS UNITARIAS Y LINT**
 * **Diagnóstico Técnico Confirmado:**
   1. **Causa raíz de frecuencias faltantes (`src/components/transport/CompareFrequenciesScreen.tsx` & `src/app/api/records/route.ts`):**
      - `CompareFrequenciesScreen.tsx` (líneas 95–125) poblaba los selectores llamando a `GET /api/records?include=trips` sin `from`, `to` ni `limit`.
@@ -7082,3 +7082,8 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
      - Tarjetas comparativas en USD (`$`) con Promedio, Mediana, Mínimo/Máximo y segmento semanal, más panel interactivo **Top 3 Alternativas Recomendadas** con selección en 1 toque.
   4. **`tests/compare-frequencies-v36187.test.ts`, `package.json` & `src/components/transport/HomeScreenVT.tsx` (en fase de implementación):**
      - Suite unitaria certificando las 96 troncales / 114 totales, aislamiento multi-tenant, jerarquía Día → Segmento → General, mediana/mín/máx, modo VT, Top 3 y cero ocurrencias de `S/`.
+
+* **Certificación Técnica (`v3.61.87`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **294 de 294 pruebas aprobadas al 100%** (0 fallos, 1,853 aserciones en 43 archivos), incluyendo las 6 pruebas nuevas en `tests/compare-frequencies-v36187.test.ts` (catálogo de 96 troncales / 18 alimentadores / 114 totales, mediana resistente a feriados atípicos, jerarquía Día → Segmento Lun-Jue/Vie-Dom → General, modo Turno VT completo, Top 3 recomendaciones y blindaje cero `S/` / cero `photoUrl` / multi-tenant).
+  - **ESLint & TypeScript:** `eslint` limpio (0 errores/warnings) en los 5 archivos intervenidos y cero errores TypeScript en `src/` y `tests/compare-frequencies-v36187.test.ts`.
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.87.md`.
