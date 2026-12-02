@@ -6986,3 +6986,36 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
     5. Estandarización monetaria USD (`$0,000.00`) y generación real con `jsPDF` de exactamente 2 páginas libres de números duros (`195`, `29.9%`, `S/`).
   - **TypeScript Strict, ESLint & Next.js Build:** Cero errores de tipado en todos los módulos de reportes, `eslint` limpio (0 errores/warnings) y compilación de producción `next build` aprobada (`Compiled successfully in 28.6s`).
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.84.md`.
+
+---
+
+### 🛡️ 42. Propuesta y Especificación Técnica: Reporte de Control Transporte, Auditoría Operativa y Detección de Anomalías (v3.61.85)
+
+* **Fecha:** 2026-12-02
+* **Versión Planificada:** `v3.61.85`
+* **Estado:** 🟡 **PROPUESTA DOCUMENTADA (PENDIENTE DE IMPLEMENTACIÓN)**
+* **Diagnóstico y Discrepancias Detectadas en el Reporte de Control:**
+  1. `src/lib/generate-report-pdf.ts`:
+     - Aunque se inició la transición a USD en `v3.61.84`, aún no incorporaba las columnas de control operativo (`Frec.`, `Ingreso/Km`, `Estado / Alerta`), ni el Bloque de Detección de Anomalías (Días Faltantes, Odómetro `Km = 0` o atípico, Rendimiento `Km / Dólar Diésel`, Gasto Operativo `> 70%`, y Entregas Compañía en `$0.00`).
+     - La tabla diaria requería blindaje estricto de salto de página por fila indivisible (evitando apilamiento vertical o desplazamiento entre Página 1 y Página 2 en rangos de 30 días) y corrección definitiva del pie de firmas a **2 bloques limpios**: `Responsable de Operaciones / Despacho` y `Auditoría / Administración`.
+  2. `src/lib/monthly-audit-statement.ts` & `src/app/api/reports/route.ts`:
+     - Necesidad de calcular en el SSOT backend el rendimiento `Km / Dólar de Diésel`, la clasificación por día (`OK`, `SIN CAJA`, `KM = 0`, `KM ATÍPICO`, `GASTO ALTO`, `SIN ENT. CÍA`) y el resumen estructurado `anomaliasControl` para garantizar paridad 1:1 entre el Estado de Resultados Integral y el Reporte de Control.
+  3. `src/components/transport/ReportsScreen.tsx` & `src/lib/generate-report-xls.ts`:
+     - Incorporar en la vista previa y exportación Excel los mismos indicadores de rendimiento (`Km / $ Diésel`) y alertas operativas detectadas por el backend SSOT en formato USD (`$0,000.00`).
+
+* **Cambios Planificados (`v3.61.85`):**
+  1. `src/lib/monthly-audit-statement.ts`:
+     - Enriquecer `DailyTimelineRow` con `dieselDia`, `ingresoPorKm`, `pctEgresos`, `alertas` y `estadoAlerta`.
+     - Agregar `anomaliasControl` dentro de `MonthlyAuditStatementPayload` con detección automática de:
+       * Días faltantes sin cierre de caja (`SIN CAJA`).
+       * Días con producción `> $0` y `Km = 0` (`KM = 0`) o kilometraje atípicamente alto/bajo vs promedio diario (`KM ATÍPICO`: `< 55%` o `> 165%` del promedio).
+       * Rendimiento `Km / Dólar de Diésel` promedio y días con gasto operativo `> 70%` de la producción (`GASTO ALTO`).
+       * Días operados con `Entrega Compañía = $0.00` (`SIN ENT. CÍA`).
+  2. `src/app/api/reports/route.ts`:
+     - Exponer `kmPorDolarDiesel` y `anomaliasControl` desde `estadoResultadosIntegral` en `totals` y en la respuesta unificada para todos los tipos (`diario`, `semanal`, `mensual`, `conductor`, `rango`, `estado-resultados`).
+  3. `src/lib/generate-report-pdf.ts`:
+     - Refactorización integral consumiendo `estadoResultadosIntegral` y `anomaliasControl`, formato 100% USD (`$0,000.00`), Bloque de Detección de Anomalías y Alertas de Auditoría, Tabla Diaria de 10 columnas (`Fecha | Frec. | Prod. Bruta | Gastos Ruta | Ent. Cía | Ent. Ayudante | Total Ent. | Km | Ingreso/Km | Estado / Alerta`) con salto de página atómico por fila (cero apilamientos) y 2 firmas limpias (`Responsable de Operaciones / Despacho` y `Auditoría / Administración`).
+  4. `src/components/transport/ReportsScreen.tsx` & `src/lib/generate-report-xls.ts`:
+     - Vista previa de anomalías operativas y rendimiento `Km / $ Diésel` en USD, más inclusión de alertas y `Ingreso/Km` / `Estado` en Excel.
+  5. `tests/reporte-control-auditoria.test.ts`, `package.json` & `src/components/transport/HomeScreenVT.tsx`:
+     - Actualización a `v3.61.85` y nueva suite certificando detección exacta de anomalías, paridad 1:1 con Estado de Resultados Integral, formato USD sin `S/`, cero apilamiento en 30 días y firmas limpias.
