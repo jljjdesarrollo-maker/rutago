@@ -7087,3 +7087,34 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test tests/`):** **294 de 294 pruebas aprobadas al 100%** (0 fallos, 1,853 aserciones en 43 archivos), incluyendo las 6 pruebas nuevas en `tests/compare-frequencies-v36187.test.ts` (catálogo de 96 troncales / 18 alimentadores / 114 totales, mediana resistente a feriados atípicos, jerarquía Día → Segmento Lun-Jue/Vie-Dom → General, modo Turno VT completo, Top 3 recomendaciones y blindaje cero `S/` / cero `photoUrl` / multi-tenant).
   - **ESLint & TypeScript:** `eslint` limpio (0 errores/warnings) en los 5 archivos intervenidos y cero errores TypeScript en `src/` y `tests/compare-frequencies-v36187.test.ts`.
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.87.md`.
+
+---
+
+### 🛠️ 45. Edición y Eliminación Segura de Gastos de Ruta para Socio/Admin con Recálculo Automático (v3.61.88)
+* **Fecha:** 2026-12-02
+* **Versión:** `v3.61.88`
+* **Estado:** 🟡 **PROPUESTA DOCUMENTADA — PENDIENTE DE IMPLEMENTACIÓN**
+* **Contexto y Problema Detectado:**
+  - En cierres diarios ya sincronizados (ej. Bus 01 con gastos erróneos como *"Chofer día anterior del 01/11"* por `$30.00` y *"Ayudante día anterior del 01/11"* por `$20.00`), `RecordDetail.tsx` permite editar fecha, foto y `Sobrante / Faltante` (`v3.61.82`), pero no ofrece edición ni eliminación de filas individuales de `Expense`.
+  - Eliminar todo el `DailyRecord` desde `HistoryScreen.tsx` (`DELETE /api/records/[id]`) destruiría en cascada las vueltas (`Trip`), la foto del cuaderno (`photoUrl`) y el encadenamiento de odómetro.
+* **Principios de Desarrollo del Registro Maestro Aplicados:**
+  1. **SSOT Contable y Regla Dual por Caja Común:** Los gastos de ruta (`Expense`) reducen únicamente `entregaAyudante` (nunca modifican `production`, `cajaComun`, `tickets`, `entregaCompania`, `sobrante`, `Trip` ni `VentaBoleto`).
+  2. **Cero Migraciones SQL:** Sin alteraciones a `prisma/schema.prisma`; compatibilidad 100% con `DailyRecord` y `Expense`.
+  3. **Atomicidad Transaccional:** El reemplazo de ítems `Expense` y la actualización de `totalGastos` y `entregaAyudante` se ejecutan en una única transacción `db.$transaction` en PostgreSQL.
+  4. **Aislamiento por Rol y Multi-Tenant:** Edición restringida exclusivamente a `showSocioAudit` (`SOCIO` / `ADMIN`) y rescate seguro por `id` o por `date` + `disco` sin hardcodear unidad.
+  5. **Estandarización Monetaria USD (`$`):** Formato `$0.00` en la vista previa e interfaz de edición de gastos.
+  6. **Protocolo de Seguridad y Continuidad:** Cero tokens PAT en código o configuración Git; documentación continua en `REGISTRO_MAESTRO.md`.
+* **Cambios Planificados (`v3.61.88`):**
+  1. **`src/lib/canonical-record-payload.ts`:**
+     - Exportar `sanitizeEditableExpenses(...)` y `recalculateTotalsForExpenses(...)` como fuente única compartida entre UI, API y tests.
+     - Validación estricta: descripciones no vacías (filtrando etiquetas de arrastre déficit) y montos finitos `>= 0` redondeados a 2 decimales.
+     - Recálculo de `totalGastos` y `entregaAyudante` usando `sum(trips.efectivoReal)` (con fallback por diferencia `delta = currentTotalGastos - newTotalGastos` para registros históricos sin `trips`).
+  2. **`src/app/api/records/route.ts` (`PATCH`):**
+     - Nuevo bloque aislado detrás de la bandera explícita `recalculateFromExpenses: true`.
+     - Validación server-side de cada ítem, localización segura del `DailyRecord` (por `id` o fallback unívoco `date` + `disco`) y ejecución atómica en `db.$transaction`: `expense.deleteMany`, `expense.createMany` con `order: 1..N` y `dailyRecord.update` de `totalGastos` y `entregaAyudante`.
+  3. **`src/components/transport/RecordDetail.tsx`:**
+     - En la tarjeta **Gastos**, habilitar el botón `Editar` solo para `showSocioAudit` (`SOCIO` / `ADMIN`).
+     - Modo edición móvil-amigable: editar descripción/monto, eliminar filas individuales (`Trash2`), añadir gasto (`+ Agregar gasto`), vista previa en tiempo real de `Total Gastos` y `Entrega Ayudante`, feedback de éxito/error y sincronización con `liveRecord`, `onRecordUpdated` y `localStorage`.
+  4. **`tests/gastos-edicion-socio.test.ts`, `package.json` y `src/components/transport/HomeScreenVT.tsx`:**
+     - Suite unitaria cubriendo eliminación parcial (caso `$30 + $20 = $50`), eliminación total (`$0.00`), adición/edición, `cajaComun > 0` vs `cajaComun === 0`, fallback sin `trips`, redondeo y validación de errores.
+     - Incremento de versión a `v3.61.88` y respaldo en `download/RutaGo_Contexto_Maestro_v3.61.88.md`.
