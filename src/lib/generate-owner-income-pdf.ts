@@ -1,9 +1,11 @@
 import {
   DailyTimelineRow,
   formatMonthNameES,
+  formatReportGeneratedTimestamp,
   formatUSD,
   MonthlyAuditStatementPayload,
   OwnerExpenseCategoryAudit,
+  REPORT_BUILD_VERSION,
 } from './monthly-audit-statement';
 
 export interface RouteFinancialSummary {
@@ -67,6 +69,19 @@ export interface OwnerIncomeStatementData {
   margenUtilidadPorcentaje: number;
   /** Payload integral unificado proveniente de /api/reports (SSOT Backend) */
   statement?: MonthlyAuditStatementPayload;
+}
+
+/** Formateador único de moneda USD para tablas: siempre coloca "$" a la izquierda ($0,000.00). */
+function formatDailyMoneyUSD(val: number, opts?: { signed?: boolean }): string {
+  const formatted = formatUSD(val, opts).replace(/\s+/g, '');
+  if (formatted.endsWith('$')) {
+    const clean = formatted.slice(0, -1).replace(/^\$/, '');
+    if (clean.startsWith('-') || clean.startsWith('+')) {
+      return `${clean[0]}$${clean.slice(1)}`;
+    }
+    return `$${clean}`;
+  }
+  return formatted;
 }
 
 function formatDateDMY(dateStr: string): string {
@@ -289,13 +304,16 @@ export async function buildOwnerIncomeStatementDocument(
   const socioExp = stmt.gastosSocio;
 
   const periodoEval = `${formatDateDMY(stmt.startDate)} al ${formatDateDMY(stmt.endDate)}`;
-  const fechaEmision = new Date().toLocaleDateString('es-EC');
+  const nowExport = new Date();
+  const fechaEmision = nowExport.toLocaleDateString('es-EC');
+  const generatedStamp = formatReportGeneratedTimestamp(nowExport);
+  const versionStampText = `Versión: ${REPORT_BUILD_VERSION} | Generado: ${generatedStamp}`;
 
   const drawFooter = (pageNum: number, totalPages: number) => {
     setDrawRGB(COLOR_LINE);
     doc.setLineWidth(0.25);
     doc.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
-    doc.setFontSize(7);
+    doc.setFontSize(6.4);
     doc.setFont('helvetica', 'normal');
     setTextRGB(COLOR_MUTED);
     doc.text(
@@ -303,9 +321,12 @@ export async function buildOwnerIncomeStatementDocument(
       margin,
       pageHeight - 6.5
     );
-    doc.text(`Página ${pageNum} de ${totalPages}`, pageWidth - margin, pageHeight - 6.5, {
-      align: 'right',
-    });
+    doc.text(
+      `${versionStampText}  •  Página ${pageNum} de ${totalPages}`,
+      pageWidth - margin,
+      pageHeight - 6.5,
+      { align: 'right' }
+    );
   };
 
   // ============================================================================
@@ -457,57 +478,62 @@ export async function buildOwnerIncomeStatementDocument(
     `Base: ${op.diasRegistrados} días con caja`,
     COLOR_EMERALD
   );
-  y += cardH + 2.4;
+  y += cardH + 3.2;
 
-  // Alerta visual si falta algún día o si hay día con producción/km > 0 y 0 frecuencias (ej. 25/11/2026)
+  // Alertas operativas en flujo vertical secuencial (sin posiciones fijas ni solapamiento con Sección 2)
   const frecCeroAlertRows = (stmt.anexoDiario || []).filter(
     (r) => r.tieneRegistro && r.produccionBruta > 0 && r.frecRealizadas === 0
   );
+
+  const drawAlertBanner = (
+    message: string,
+    bgColor: RGBTuple,
+    borderColor: RGBTuple,
+    textColor: RGBTuple
+  ) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.4);
+    const lines = doc.splitTextToSize(message, contentWidth - 6) as string[];
+    const lineH = 3.4;
+    const bannerH = Math.max(5.8, lines.length * lineH + 2.4);
+    setFillRGB(bgColor);
+    setDrawRGB(borderColor);
+    doc.setLineWidth(0.28);
+    doc.roundedRect(margin, y, contentWidth, bannerH, 1.1, 1.1, 'FD');
+    setTextRGB(textColor);
+    lines.forEach((line, idx) => {
+      doc.text(line, margin + 2.8, y + 3.7 + idx * lineH);
+    });
+    // Margen inferior equivalente a ~14px (3.8mm) debajo de cada banner de alerta
+    y += bannerH + 3.8;
+  };
+
+  let alertCount = 0;
   if (op.diasFaltantes > 0) {
     const missingDatesFmt = op.missingDates.map(formatDateDMY).join(', ');
-    setFillRGB(COLOR_AMBER_BG);
-    setDrawRGB(COLOR_AMBER);
-    doc.setLineWidth(0.3);
-    doc.roundedRect(margin, y, contentWidth, 5.4, 1, 1, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    setTextRGB(COLOR_AMBER);
-    doc.text(
-      fitTextToWidth(
-        doc,
-        `Atención: ${op.diasFaltantes} fecha(s) sin registro de caja: ${missingDatesFmt}`,
-        contentWidth - 5
-      ),
-      margin + 2.5,
-      y + 3.7
+    drawAlertBanner(
+      `Atención: ${op.diasFaltantes} fecha(s) sin registro de caja: ${missingDatesFmt}`,
+      COLOR_AMBER_BG,
+      COLOR_AMBER,
+      COLOR_AMBER
     );
-    y += 6.6;
+    alertCount += 1;
   }
   if (frecCeroAlertRows.length > 0) {
     const frecCeroTexto = frecCeroAlertRows
-      .map((r) => `${formatDateDMY(r.fecha)} (${formatUSD(r.produccionBruta)}, ${formatKmNumber(r.kmRecorridos)} km, 0 frec.)`)
+      .map((r) => `${formatDateDMY(r.fecha)} (${formatDailyMoneyUSD(r.produccionBruta)}, ${formatKmNumber(r.kmRecorridos)} km, 0 frec.)`)
       .join('; ');
-    setFillRGB([254, 242, 242]);
-    setDrawRGB(COLOR_ROSE);
-    doc.setLineWidth(0.25);
-    doc.roundedRect(margin, y, contentWidth, 5.4, 1, 1, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.4);
-    setTextRGB(COLOR_ROSE);
-    doc.text(
-      fitTextToWidth(
-        doc,
-        `Revisión operativa: Producción y Km registrados con 0 frecuencias en ${frecCeroTexto}`,
-        contentWidth - 5
-      ),
-      margin + 2.5,
-      y + 3.7
+    drawAlertBanner(
+      `Revisión operativa: Producción y Km registrados con 0 frecuencias en ${frecCeroTexto}`,
+      [254, 242, 242],
+      COLOR_ROSE,
+      COLOR_ROSE
     );
-    y += 6.6;
+    alertCount += 1;
   }
-  if (op.diasFaltantes === 0 && frecCeroAlertRows.length === 0) {
-    y += 1.2;
-  }
+
+  // Margen superior (~16px = 4.3mm) + altura ascendente del título 9pt (~2.5mm) para separación limpia garantizada
+  y += alertCount > 0 ? 6.8 : 4.8;
 
   // --- BLOQUE 2: ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA DEL SOCIO ---
   setTextRGB(COLOR_PRIMARY);
@@ -1072,11 +1098,11 @@ export async function buildOwnerIncomeStatementDocument(
     const vals = [
       formatDateDMY(row.fecha),
       isFrecCeroWarning ? '0 (!)' : row.frecRealizadas.toString(),
-      formatUSD(row.produccionBruta),
-      formatUSD(row.egresosRuta),
-      formatUSD(row.entregaCompania),
-      formatUSD(row.entregaAyudante),
-      formatUSD(row.totalEntregado),
+      formatDailyMoneyUSD(row.produccionBruta),
+      formatDailyMoneyUSD(row.egresosRuta),
+      formatDailyMoneyUSD(row.entregaCompania),
+      formatDailyMoneyUSD(row.entregaAyudante),
+      formatDailyMoneyUSD(row.totalEntregado),
       formatKmNumber(row.kmRecorridos),
     ];
 
@@ -1126,11 +1152,11 @@ export async function buildOwnerIncomeStatementDocument(
   const totVals = [
     'TOTALES',
     tot.frecRealizadas.toString(),
-    formatUSD(tot.produccionBruta),
-    formatUSD(tot.egresosRuta),
-    formatUSD(tot.entregaCompania),
-    formatUSD(tot.entregaAyudante),
-    formatUSD(tot.totalEntregado),
+    formatDailyMoneyUSD(tot.produccionBruta),
+    formatDailyMoneyUSD(tot.egresosRuta),
+    formatDailyMoneyUSD(tot.entregaCompania),
+    formatDailyMoneyUSD(tot.entregaAyudante),
+    formatDailyMoneyUSD(tot.totalEntregado),
     formatKmNumber(tot.kmRecorridos),
   ];
 

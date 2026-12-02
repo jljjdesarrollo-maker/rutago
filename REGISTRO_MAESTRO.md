@@ -7015,3 +7015,26 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test`):** **287 de 287 pruebas aprobadas al 100%** (0 fallos, 1,796 aserciones en 42 archivos), incluyendo `tests/reporte-control-auditoria.test.ts` (4 pruebas integrales de paridad SSOT, `Intl.NumberFormat`, anomalías `FREC = 0`, alineación de `Frenos y Rodaje`, tarjetas 1-5, tabla fija de 10 columnas y 2 firmas limpias).
   - **ESLint, TypeScript & Next.js Build:** Cero errores/warnings de ESLint en los archivos modificados, cero errores TypeScript en `src/` modificado y compilación de producción `next build` aprobada (24 rutas).
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.85.md`.
+
+---
+
+### 🛡️ 43. Blindaje de Flujo Vertical Sección 1→2, Moneda USD Determinista y Sello de Versión/Hora en PDFs (v3.61.86)
+
+* **Fecha:** 2026-12-02
+* **Versión:** `v3.61.86`
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO AL 100%**
+* **Correcciones Aplicadas en `ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA MENSUAL` y `REPORTE DE CONTROL TRANSPORTE`:**
+  1. **Posicionamiento Vertical Limpio entre Sección 1 (Alertas) y Sección 2 (`src/lib/generate-owner-income-pdf.ts`):**
+     - Eliminado el alto fijo de `5.4mm` y el avance compacto de `6.6mm` que provocaban solapamiento visual del título `2. ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA DEL SOCIO` sobre la alerta roja (`Revisión operativa: Producción y Km registrados con 0 frecuencias...`).
+     - Implementado helper secuencial `drawAlertBanner` con `doc.splitTextToSize`, cálculo dinámico de altura según líneas reales y margen inferior de `3.8mm` (`~14px`) debajo de cada alerta, más margen superior explícito de `4.3mm` (`~16px`) + altura ascendente `2.5mm` antes del encabezado de la Sección 2.
+  2. **Signo "$" Estrictamente a la Izquierda en Tabla Diaria y Reportes (`src/lib/monthly-audit-statement.ts`, `src/lib/generate-owner-income-pdf.ts`):**
+     - `formatUSD` refactorizado sobre `Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })` con inserción explícita del prefijo `$` a la izquierda (`-$0,000.00` / `+$0,000.00` / `$0,000.00`), evitando cualquier variación de locale/ICU.
+     - Agregado formateador único `formatDailyMoneyUSD` para todas las celdas monetarias y fila `TOTALES` de la Página 2 (Anexo de Trazabilidad Diaria), erradicando cualquier `$` al final de cifra.
+  3. **Sello Discreto de Versión y Marca de Tiempo de Generación (`src/lib/monthly-audit-statement.ts`, `src/lib/generate-owner-income-pdf.ts`, `src/lib/generate-report-pdf.ts`):**
+     - Exportados `REPORT_BUILD_VERSION = 'v3.61.86'` y `formatReportGeneratedTimestamp` (`DD/MM/YYYY HH:mm`).
+     - Estampado discreto `Versión: v3.61.86 | Generado: DD/MM/YYYY HH:mm` en el pie de todas las páginas de ambos reportes PDF, y actualización sincronizada en `package.json` y `HomeScreenVT.tsx`.
+
+* **Certificación Técnica (`v3.61.86`):**
+  - **Pruebas Unitarias (`bun test`):** **288 de 288 pruebas aprobadas al 100%** (0 fallos, 1,809 aserciones en 42 archivos), incluyendo prueba dedicada que verifica separación `>= 25pt` entre la alerta roja y el título de la Sección 2, ausencia total de `\d\$` en Página 2 y sello de versión/hora en cada página.
+  - **ESLint & Next.js Build:** `eslint` limpio (0 errores/warnings) y `next build` aprobado en `27.9s` (24 rutas).
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.86.md`.

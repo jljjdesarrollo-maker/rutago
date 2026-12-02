@@ -3,6 +3,7 @@ import {
   buildMonthlyAuditStatement,
   formatUSD,
   MonthlyStatementRecordInput,
+  REPORT_BUILD_VERSION,
 } from '../src/lib/monthly-audit-statement';
 import {
   buildOwnerIncomeStatementDocument,
@@ -456,5 +457,133 @@ describe('🚌 Reporte de Control Transporte y Estado de Resultados Integral (v3
     expect(pdfText).not.toContain('Firma Ayudante');
     expect(pdfText).not.toContain('Firma Recaudador');
     expect(pdfText).not.toContain('Firmaffihecanlyniauditor');
+    expect(pdfText).toMatch(/Versi[oó]n: v3\.61\.86 \| Generado: \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
+  });
+
+  it('5. Estado de Resultados PDF (v3.61.86): separación vertical limpia alerta->Sección 2, $ a la izquierda y sello versión/hora', async () => {
+    const records = buildNov2026ControlFixture({ withAnomalies: true, withFrecCeroOnNov25: true });
+    const idx25 = records.findIndex((r) => r.date === '2026-11-25');
+    if (idx25 >= 0) {
+      records[idx25] = {
+        ...records[idx25],
+        production: 194.5,
+        cajaComun: 19.75,
+        totalGastos: 126.5,
+        tickets: 10,
+        entregaCompania: 19.75,
+        entregaAyudante: 38.25,
+        km: '210',
+        expenses: [{ description: 'Combustible Diésel estación', amount: 115.2 }],
+      };
+    }
+    const idx01 = records.findIndex((r) => r.date === '2026-11-01');
+    if (idx01 >= 0) {
+      records[idx01] = {
+        ...records[idx01],
+        totalGastos: 177.1,
+        entregaAyudante: 179.3,
+        expenses: [{ description: 'Combustible Diésel estación', amount: 114.5 }],
+      };
+    }
+    const idx02 = records.findIndex((r) => r.date === '2026-11-02');
+    if (idx02 >= 0) {
+      records[idx02] = {
+        ...records[idx02],
+        totalGastos: 136.15,
+        tickets: 0,
+      };
+    }
+
+    const stmt = buildMonthlyAuditStatement({
+      busId: 'BUS-10',
+      monthStr: '2026-11',
+      startDate: '2026-11-01',
+      endDate: '2026-11-30',
+      records,
+      ownerExpenses: [],
+    });
+
+    const ownerData: OwnerIncomeStatementData = {
+      busId: stmt.busId,
+      monthStr: stmt.monthStr,
+      monthFormatted: stmt.monthFormatted,
+      routeData: {
+        totalProduccionBruta: stmt.estadoResultados.ingresosBrutos,
+        efectivoRuta: stmt.estadoResultados.efectivoRuta,
+        cajaComun: stmt.estadoResultados.cajaComun,
+        sobrante: stmt.estadoResultados.sobrante,
+        totalEgresosRuta: stmt.estadoResultados.totalEgresosRuta,
+        gastosRutaDetalle: {
+          diesel: stmt.estadoResultados.gastosDiesel,
+          otrosGastosCarretera: stmt.estadoResultados.otrosGastosCarretera,
+          totalGastosCarretera: stmt.estadoResultados.totalGastosCarretera,
+          totalTickets: stmt.estadoResultados.totalTickets,
+        },
+        entregas: {
+          entregaAyudante: stmt.estadoResultados.entregaEfectivoAyudante,
+          entregaCompania: stmt.estadoResultados.entregaCompania,
+          totalEntregado: stmt.estadoResultados.totalEntregado,
+        },
+        kilometrosRecorridos: stmt.auditoriaOperativa.kilometrosRecorridos,
+        frecuenciasRealizadas: stmt.auditoriaOperativa.frecuenciasRealizadas,
+      },
+      ownerExpenses: {
+        categories: stmt.gastosSocio.categories,
+        totalGastosSocio: stmt.gastosSocio.totalGastosSocio,
+        totalPagadoEfectivoTransf: stmt.gastosSocio.totalPagadoEfectivoTransf,
+        totalDeudasTalleresPendientes: stmt.gastosSocio.totalDeudasTalleresPendientes,
+      },
+      saldoLiquidarRuta: stmt.estadoResultados.saldoLiquidarRuta,
+      entregaEfectivoAyudante: stmt.estadoResultados.entregaEfectivoAyudante,
+      retencionCompania: stmt.estadoResultados.entregaCompania,
+      utilidadNetaRealBolsillo: stmt.estadoResultados.utilidadNetaBolsillo,
+      utilidadNetaConsolidada: stmt.estadoResultados.utilidadNetaFinal,
+      margenUtilidadPorcentaje: stmt.estadoResultados.margenUtilidadFinalPct,
+      statement: stmt,
+    };
+
+    const g = globalThis as Record<string, any>;
+    if (!g.window) g.window = {};
+    if (typeof g.window.atob !== 'function') g.window.atob = globalThis.atob.bind(globalThis);
+    if (typeof g.window.btoa !== 'function') g.window.btoa = globalThis.btoa.bind(globalThis);
+
+    const { jsPDF } = await import('jspdf/dist/jspdf.es.min.js');
+    const doc = await buildOwnerIncomeStatementDocument(ownerData, jsPDF);
+
+    expect(doc.getNumberOfPages()).toBe(2);
+    const page1Stream = Array.isArray((doc.internal as any).pages?.[1])
+      ? (doc.internal as any).pages[1].join('\n')
+      : String((doc.internal as any).pages?.[1] || '');
+    const page2Stream = Array.isArray((doc.internal as any).pages?.[2])
+      ? (doc.internal as any).pages[2].join('\n')
+      : String((doc.internal as any).pages?.[2] || '');
+
+    // 1. Verificar separación vertical real entre alerta roja y título Sección 2 (coordenadas PDF bottom-up en pt)
+    const alertMatch = page1Stream.match(
+      /([\d.]+)\s+([\d.]+)\s+Td\s*\(Revisi[oó]n operativa: Producción y Km registrados con 0 frecuencias/
+    );
+    const sec2Match = page1Stream.match(
+      /([\d.]+)\s+([\d.]+)\s+Td\s*\(2\. ESTADO DE RESULTADOS INTEGRAL Y LIQUIDACIÓN NETA DEL SOCIO\)/
+    );
+    expect(alertMatch).not.toBeNull();
+    expect(sec2Match).not.toBeNull();
+    const alertTextY = parseFloat(alertMatch![2]);
+    const sec2TitleY = parseFloat(sec2Match![2]);
+    expect(alertTextY - sec2TitleY).toBeGreaterThanOrEqual(25);
+
+    // 2. Verificar "$" siempre a la izquierda en Página 2 (ningún dígito seguido de "$")
+    expect(page2Stream).not.toMatch(/\d\$\)/);
+    expect(page2Stream).toContain('($194.50)');
+    expect(page2Stream).toContain('($136.50)');
+    expect(page2Stream).toContain('($179.30)');
+    expect(page2Stream).toContain('($136.15)');
+    expect(page2Stream).toContain('($19.75)');
+
+    // 3. Verificar sello de versión y hora de exportación en ambas páginas
+    const stampRegex = new RegExp(
+      `Versión: ${REPORT_BUILD_VERSION.replace('.', '\\.')} \\| Generado: \\d{2}/\\d{2}/\\d{4} \\d{2}:\\d{2}`
+    );
+    expect(page1Stream).toMatch(stampRegex);
+    expect(page2Stream).toMatch(stampRegex);
   });
 });

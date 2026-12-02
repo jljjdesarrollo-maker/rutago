@@ -229,19 +229,30 @@ export function roundCurrency2(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-const USD_FORMATTER = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
+export const REPORT_BUILD_VERSION = 'v3.61.86';
+
+export function formatReportGeneratedTimestamp(date: Date = new Date()): string {
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+const USD_DECIMAL_FORMATTER = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
 export function formatUSD(val: number, opts?: { signed?: boolean }): string {
-  const num = Number(val) || 0;
-  const rounded = roundCurrency2(num);
-  if (rounded < 0) return `-${USD_FORMATTER.format(Math.abs(rounded))}`;
-  if (opts?.signed && rounded > 0) return `+${USD_FORMATTER.format(rounded)}`;
-  return USD_FORMATTER.format(rounded);
+  const num = Number(val);
+  const safeNum = Number.isFinite(num) ? num : 0;
+  const rounded = roundCurrency2(safeNum);
+  const absFormatted = USD_DECIMAL_FORMATTER.format(Math.abs(rounded)).replace(/[^0-9.,]/g, '');
+  if (rounded < 0) return `-$${absFormatted}`;
+  if (opts?.signed && rounded > 0) return `+$${absFormatted}`;
+  return `$${absFormatted}`;
 }
 
 export function formatMonthNameES(ym: string): string {

@@ -11,9 +11,11 @@
 import {
   buildMonthlyAuditStatement,
   DailyTimelineRow,
+  formatReportGeneratedTimestamp,
   formatUSD,
   MonthlyAuditStatementPayload,
   MonthlyStatementRecordInput,
+  REPORT_BUILD_VERSION,
   roundCurrency2,
 } from './monthly-audit-statement';
 
@@ -1145,17 +1147,19 @@ export async function buildReportPDFDocument(
 
   // ==================== FOOTER ====================
   const totalPages = doc.getNumberOfPages();
+  const generatedStamp = formatReportGeneratedTimestamp();
+  const versionStampText = `Versión: ${REPORT_BUILD_VERSION} | Generado: ${generatedStamp}`;
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
     const ph = doc.internal.pageSize.getHeight();
     addLine(ml, w - mr, ph - 12);
     addText('Control de Transporte - Auditoria Operativa y Flota', ml, ph - 7, {
-      size: 7,
+      size: 6.5,
       color: COLORS.dark,
       align: 'left',
     });
-    addText(`Pagina ${p} de ${totalPages}`, w - mr, ph - 7, {
-      size: 7,
+    addText(`${versionStampText}  •  Pagina ${p} de ${totalPages}`, w - mr, ph - 7, {
+      size: 6.5,
       color: COLORS.dark,
       align: 'right',
     });
