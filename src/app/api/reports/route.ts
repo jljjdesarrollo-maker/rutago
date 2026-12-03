@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { DAILY_RECORD_LIST_SELECT } from '@/lib/canonical-record-payload';
 import { buildMonthlyAuditStatement, isDieselExpenseDescription, roundCurrency2 } from '@/lib/monthly-audit-statement';
+import { buildAnnualAuditSummary, normalizeAnnualBusNumber } from '@/lib/owner-annual-summary';
 
 export async function GET(req: NextRequest) {
   try {
@@ -18,6 +19,12 @@ export async function GET(req: NextRequest) {
     // ─── CAJA COMÚN REPORT ───
     if (type === 'caja-comun') {
       return handleCajaComunReport(from, to, socioId, busId);
+    }
+
+    // ─── ANNUAL REPORT (SSOT v3.61.89) ───
+    if (type === 'annual') {
+      const yearParam = url.searchParams.get('year') || String(new Date().getFullYear());
+      return handleAnnualReport(yearParam, socioId, busId);
     }
 
     // Build date range
@@ -341,6 +348,13 @@ export async function GET(req: NextRequest) {
         expenseWhere.busId = {
           in: [`BUS-${cleanBusNum}`, `Bus ${cleanBusNum}`, cleanBusNum, busId].filter(Boolean),
         };
+      } else if (effectiveSocioId && effectiveSocioId !== 'TODOS') {
+        const allowedVariants = await resolveSocioAllowedBusVariants(effectiveSocioId);
+        if (allowedVariants.length > 0) {
+          expenseWhere.busId = { in: allowedVariants };
+        } else {
+          expenseWhere.id = 'NO_EXPENSES_YET';
+        }
       }
       ownerExpensesRows = await db.ownerExpense.findMany({
         where: expenseWhere,
@@ -641,5 +655,182 @@ async function handleCajaComunReport(from: string, to: string, socioId: string =
       tickets: grandTotalTickets,
       recordCount: groups.length,
     },
+  });
+}
+
+async function resolveSocioAllowedBusVariants(socioId: string): Promise<string[]> {
+  if (!socioId || socioId === 'TODOS') return [];
+  try {
+    const socioBuses = await db.bus.findMany({
+      where: { socioId },
+      select: { numeroDisco: true },
+    });
+    const discos = socioBuses.map((b) => b.numeroDisco).filter(Boolean);
+    return Array.from(
+      new Set(
+        discos.flatMap((d) => {
+          const padded = d.replace(/^BUS-/i, '').replace(/\D/g, '').padStart(2, '0');
+          return [d, `BUS-${d}`, `Bus ${d}`, padded, `BUS-${padded}`, `Bus ${padded}`];
+        })
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function handleAnnualReport(yearParam: string, socioId: string, busId: string) {
+  const parsedYear = parseInt(yearParam, 10);
+  const year = Number.isFinite(parsedYear) && parsedYear >= 2020 && parsedYear <= 2100
+    ? parsedYear
+    : new Date().getFullYear();
+
+  const startDate = `${year}-01-01`;
+  const endDate = `${year}-12-31`;
+
+  let effectiveSocioId = socioId;
+  const cleanBusNum = normalizeAnnualBusNumber(busId);
+
+  if ((!effectiveSocioId || effectiveSocioId === 'TODOS') && busId && busId !== 'TODOS') {
+    try {
+      const busFound = await db.bus.findFirst({
+        where: {
+          OR: [
+            { id: busId },
+            { numeroDisco: cleanBusNum },
+            { numeroDisco: busId },
+          ],
+        },
+        select: { socioId: true },
+      });
+      if (busFound?.socioId) {
+        effectiveSocioId = busFound.socioId;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const recordWhere: Record<string, unknown> = {
+    date: { gte: startDate, lte: endDate },
+  };
+  const orFilters: Array<Record<string, unknown>> = [];
+
+  if (cleanBusNum) {
+    const busConductorTags = [
+      `BUS-${cleanBusNum}`,
+      `Bus ${cleanBusNum}`,
+      cleanBusNum,
+      String(parseInt(cleanBusNum, 10)),
+    ];
+    orFilters.push({ conductor: { in: busConductorTags } });
+    orFilters.push({ conductor: { startsWith: `BUS-${cleanBusNum}` } });
+  } else if (effectiveSocioId && effectiveSocioId !== 'TODOS') {
+    const allowedVariants = await resolveSocioAllowedBusVariants(effectiveSocioId);
+    if (allowedVariants.length > 0) {
+      orFilters.push({ conductor: { in: allowedVariants } });
+      allowedVariants.forEach((v) => {
+        if (v.startsWith('BUS-')) {
+          orFilters.push({ conductor: { startsWith: v } });
+        }
+      });
+    }
+  }
+
+  if (effectiveSocioId && effectiveSocioId !== 'TODOS' && (!cleanBusNum || cleanBusNum === '01')) {
+    const socioPersonas = await db.persona.findMany({
+      where: { socioId: effectiveSocioId },
+      select: { nombre: true },
+    });
+    const crewNames = socioPersonas.map((p) => p.nombre).filter(Boolean);
+    if (crewNames.length > 0) {
+      orFilters.push({
+        AND: [
+          { OR: [{ ayudanteNombre: { in: crewNames } }, { conductor: { in: crewNames } }] },
+          { NOT: { conductor: { startsWith: 'BUS-' } } },
+        ],
+      });
+    }
+  }
+
+  if (orFilters.length > 0) {
+    recordWhere.OR = orFilters;
+  } else if (
+    (effectiveSocioId && effectiveSocioId !== 'TODOS') ||
+    (busId && busId !== 'TODOS' && cleanBusNum !== '01')
+  ) {
+    recordWhere.id = 'NO_RECORDS_YET';
+  }
+
+  const expenseWhere: Record<string, unknown> = {
+    expenseDate: { gte: startDate, lte: endDate },
+    status: { not: 'ANULADO' },
+  };
+  if (cleanBusNum) {
+    expenseWhere.busId = {
+      in: [`BUS-${cleanBusNum}`, `Bus ${cleanBusNum}`, cleanBusNum, busId].filter(Boolean),
+    };
+  } else if (effectiveSocioId && effectiveSocioId !== 'TODOS') {
+    const allowedVariants = await resolveSocioAllowedBusVariants(effectiveSocioId);
+    if (allowedVariants.length > 0) {
+      expenseWhere.busId = { in: allowedVariants };
+    } else {
+      expenseWhere.id = 'NO_EXPENSES_YET';
+    }
+  }
+
+  const [records, ownerExpensesRows] = await Promise.all([
+    db.dailyRecord.findMany({
+      where: recordWhere,
+      orderBy: { date: 'asc' },
+      select: {
+        date: true,
+        production: true,
+        totalGastos: true,
+        tickets: true,
+        entregaAyudante: true,
+        entregaCompania: true,
+      },
+    }),
+    db.ownerExpense.findMany({
+      where: expenseWhere,
+      orderBy: { expenseDate: 'asc' },
+      select: {
+        id: true,
+        busId: true,
+        expenseDate: true,
+        category: true,
+        description: true,
+        provider: true,
+        totalAmount: true,
+        paidAmount: true,
+        pendingBalance: true,
+        paymentMethod: true,
+        comprobanteRef: true,
+        status: true,
+      },
+    }),
+  ]);
+
+  const resolvedBusLabel = cleanBusNum ? `BUS-${cleanBusNum}` : busId || 'BUS-01';
+  const allowBus01DemoSamples =
+    (!cleanBusNum || cleanBusNum === '01') &&
+    (!effectiveSocioId || effectiveSocioId === 'TODOS');
+
+  const annualSummary = buildAnnualAuditSummary({
+    year,
+    busId: resolvedBusLabel,
+    records,
+    ownerExpenses: ownerExpensesRows,
+    allowBus01DemoSamples,
+  });
+
+  return NextResponse.json({
+    type: 'annual',
+    year,
+    startDate,
+    endDate,
+    busId: resolvedBusLabel,
+    annualSummary,
   });
 }

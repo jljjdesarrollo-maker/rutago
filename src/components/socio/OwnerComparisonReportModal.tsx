@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { OwnerExpense, OWNER_EXPENSE_CATEGORIES } from '../../types/expenses';
 import { RouteFinancialSummary } from '../../lib/generate-owner-income-pdf';
+import { formatUSD, isDirectOwnerExpense } from '../../lib/monthly-audit-statement';
+import { normalizeAnnualBusNumber } from '../../lib/owner-annual-summary';
 import {
   generateOwnerComparisonPDF,
   MonthComparisonData,
@@ -59,6 +61,7 @@ export default function OwnerComparisonReportModal({
 
   // Carga de datos de ruta de ambos meses
   useEffect(() => {
+    if (!isOpen) return;
     let isMounted = true;
     const fetchBothMonths = async () => {
       setLoading(true);
@@ -127,73 +130,47 @@ export default function OwnerComparisonReportModal({
     return () => {
       isMounted = false;
     };
-  }, [monthAKey, monthBKey]);
+  }, [isOpen, monthAKey, monthBKey, busId, socioId]);
 
   // Generar datos financieros consolidados para un mes
   const buildMonthData = (
     ym: string,
     dbData: RouteFinancialSummary | null
   ): MonthComparisonData => {
-    // 1. Resumen de Ruta (con fallback auditado para agosto y septiembre)
-    let routeSummary: RouteFinancialSummary;
-    if (dbData && dbData.totalProduccionBruta > 0) {
-      routeSummary = dbData;
-    } else if (ym === '2026-08') {
-      routeSummary = {
-        totalProduccionBruta: 12334.75,
-        efectivoRuta: 11094.10,
-        cajaComun: 1234.95,
-        sobrante: 5.70,
-        totalEgresosRuta: 8419.50,
-        gastosRutaDetalle: {
-          diesel: 3685.50,
-          otrosGastosCarretera: 4585.50,
-          totalGastosCarretera: 8271.00,
-          totalTickets: 148.50,
-        },
-        entregas: {
-          entregaAyudante: 2828.80,
-          entregaCompania: 1086.45,
-          totalEntregado: 3915.25,
-        },
-        kilometrosRecorridos: 23004873,
-        frecuenciasRealizadas: 195,
-      };
-    } else if (ym === '2026-09') {
-      routeSummary = {
-        totalProduccionBruta: 4260.72,
-        efectivoRuta: 3936.52,
-        cajaComun: 324.20,
-        sobrante: 0,
-        totalEgresosRuta: 3257.50,
-        gastosRutaDetalle: {
-          diesel: 1420.00,
-          otrosGastosCarretera: 1774.50,
-          totalGastosCarretera: 3194.50,
-          totalTickets: 63.00,
-        },
-        entregas: {
-          entregaAyudante: 679.02,
-          entregaCompania: 324.20,
-          totalEntregado: 1003.22,
-        },
-        kilometrosRecorridos: 830000,
-        frecuenciasRealizadas: 74,
-      };
-    } else {
-      routeSummary = {
-        totalProduccionBruta: 0,
-        efectivoRuta: 0,
-        cajaComun: 0,
-        sobrante: 0,
-        totalEgresosRuta: 0,
-        gastosRutaDetalle: { diesel: 0, otrosGastosCarretera: 0, totalGastosCarretera: 0, totalTickets: 0 },
-        entregas: { entregaAyudante: 0, entregaCompania: 0, totalEntregado: 0 },
-      };
-    }
+    // 1. Resumen de Ruta desde PostgreSQL (sin números duros hardcodeados)
+    const routeSummary: RouteFinancialSummary =
+      dbData && dbData.totalProduccionBruta > 0
+        ? dbData
+        : {
+            totalProduccionBruta: 0,
+            efectivoRuta: 0,
+            cajaComun: 0,
+            sobrante: 0,
+            totalEgresosRuta: 0,
+            gastosRutaDetalle: {
+              diesel: 0,
+              otrosGastosCarretera: 0,
+              totalGastosCarretera: 0,
+              totalTickets: 0,
+            },
+            entregas: { entregaAyudante: 0, entregaCompania: 0, totalEntregado: 0 },
+          };
 
-    // 2. Gastos del Socio en ese mes
-    const monthExpenses = allExpenses.filter((e) => e.expenseDate.startsWith(ym));
+    // 2. Gastos del Socio en ese mes (Regla de No-Duplicidad: excluye ANULADO y AYUDANTE_RUTA)
+    const cleanBus = normalizeAnnualBusNumber(busId);
+    const allowBus01DemoSamples =
+      (!cleanBus || cleanBus === '01') && (!socioId || socioId === 'TODOS');
+
+    const monthExpenses = allExpenses.filter((e) => {
+      if (!e.expenseDate?.startsWith(ym)) return false;
+      const expClean = normalizeAnnualBusNumber(e.busId);
+      const matchesBus = busId === 'TODOS' || !e.busId || !cleanBus || expClean === cleanBus;
+      if (!matchesBus) return false;
+      if (!allowBus01DemoSamples && (e.id?.startsWith('EXP-AUG-') || e.id?.startsWith('EXP-SEP-'))) {
+        return false;
+      }
+      return isDirectOwnerExpense(e, { allowBus01DemoSamples });
+    });
     const totalGastosSocio = monthExpenses.reduce((sum, e) => sum + (e.totalAmount || 0), 0);
     const totalPagadoSocio = monthExpenses.reduce((sum, e) => sum + (e.paidAmount || 0), 0);
     const deudasPendientesSocio = monthExpenses.reduce((sum, e) => sum + (e.pendingBalance || 0), 0);
@@ -303,9 +280,14 @@ export default function OwnerComparisonReportModal({
                 className="w-full bg-white border border-gray-300 rounded-xl px-2.5 py-1.5 font-bold text-[#3A3A3A] focus:outline-none focus:border-[#912D26]"
               >
                 <option value="2026-07">Julio 2026</option>
+                <option value="2026-07">Julio 2026</option>
                 <option value="2026-08">Agosto 2026</option>
                 <option value="2026-09">Septiembre 2026</option>
                 <option value="2026-10">Octubre 2026</option>
+                <option value="2026-11">Noviembre 2026</option>
+                <option value="2026-12">Diciembre 2026</option>
+                <option value="2026-11">Noviembre 2026</option>
+                <option value="2026-12">Diciembre 2026</option>
               </select>
             </div>
 
@@ -355,7 +337,7 @@ export default function OwnerComparisonReportModal({
                 </span>
                 <div className="flex items-center gap-2 mt-1">
                   <span className="text-xl font-black text-gray-800">
-                    ${dataA.utilidadNetaConsolidada.toFixed(2)}
+                    {formatUSD(dataA.utilidadNetaConsolidada)}
                   </span>
                   <ArrowRight className="w-4 h-4 text-gray-400" />
                   <span
@@ -363,7 +345,7 @@ export default function OwnerComparisonReportModal({
                       diffUtilidad >= 0 ? 'text-emerald-700' : 'text-rose-700'
                     }`}
                   >
-                    ${dataB.utilidadNetaConsolidada.toFixed(2)}
+                    {formatUSD(dataB.utilidadNetaConsolidada)}
                   </span>
                 </div>
               </div>
@@ -381,7 +363,7 @@ export default function OwnerComparisonReportModal({
                   <TrendingDown className="w-4 h-4 stroke-[3]" />
                 )}
                 <span>
-                  {diffUtilidad >= 0 ? '+' : ''}${diffUtilidad.toFixed(2)} ({diffUtilidad >= 0 ? '+' : ''}
+                  {formatUSD(diffUtilidad, { signed: true })} ({diffUtilidad >= 0 ? '+' : ''}
                   {pctUtilidad}%)
                 </span>
               </div>
@@ -452,7 +434,7 @@ export default function OwnerComparisonReportModal({
                     (=) Utilidad Entregada de Ruta
                   </span>
                   <span className="text-[10px] text-gray-500 block">
-                    Ayudante + Compañía ($3,915.25 en agosto)
+                    Ayudante + Compañía (Neto de Ruta)
                   </span>
                 </div>
                 <div className="text-right">

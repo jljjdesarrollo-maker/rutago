@@ -1,35 +1,14 @@
-import { OwnerExpense, OWNER_EXPENSE_CATEGORIES } from '../types/expenses';
+import { formatUSD } from './monthly-audit-statement';
+import type { AnnualAuditMonthRow, AnnualAuditSummaryPayload } from './owner-annual-summary';
 
-export interface MonthAnnualRow {
-  monthNumber: number;
-  monthName: string;
-  produccionRuta: number;
-  egresosRuta: number;
-  entregadoRuta: number;
-  gastosSocio: number;
-  utilidadNeta: number;
-  margenPct: number;
-  hasActivity: boolean;
-}
+export type MonthAnnualRow = AnnualAuditMonthRow;
 
-export interface OwnerAnnualReportData {
-  busId: string;
-  year: number;
-  months: MonthAnnualRow[];
-  totalProduccionRuta: number;
-  totalEgresosRuta: number;
-  totalEntregadoRuta: number;
-  totalGastosSocio: number;
-  totalUtilidadNeta: number;
-  margenPromedioPct: number;
-  promedioUtilidadMensual: number;
-  bestMonth: string;
-  highestExpenseMonth: string;
-  categoryTotals: Record<string, number>;
-}
+export type OwnerAnnualReportData = Omit<AnnualAuditSummaryPayload, 'activeMonthsCount'> & {
+  activeMonthsCount?: number;
+};
 
 /**
- * Genera el reporte formal en PDF de Liquidación y Rendimiento Anual Acumulado (Fase 4.4)
+ * Genera el reporte formal en PDF de Liquidación y Rendimiento Anual Acumulado (Fase 4.4 / SSOT v3.61.89)
  */
 export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promise<void> {
   const { jsPDF } = await import('jspdf');
@@ -45,6 +24,7 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
   const COLOR_MUTED = [100, 100, 100] as const;
   const COLOR_BG_ROW = [248, 248, 248] as const;
   const COLOR_EMERALD = [6, 95, 70] as const;
+  const COLOR_ROSE = [159, 18, 57] as const;
   const COLOR_AMBER = [180, 83, 9] as const;
 
   // --- CABECERA INSTITUCIONAL VILCABAMBATURIS ---
@@ -82,10 +62,12 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
   doc.setTextColor(...COLOR_PRIMARY);
   doc.text('UTILIDAD NETA ANUAL (BOLSILLO)', margin + kpiW / 2, y + 5.5, { align: 'center' });
   doc.setFontSize(11);
-  doc.text(`$${data.totalUtilidadNeta.toFixed(2)}`, margin + kpiW / 2, y + 12.5, { align: 'center' });
+  const kpiUtilColor = data.totalUtilidadNeta >= 0 ? COLOR_EMERALD : COLOR_ROSE;
+  doc.setTextColor(kpiUtilColor[0], kpiUtilColor[1], kpiUtilColor[2]);
+  doc.text(formatUSD(data.totalUtilidadNeta), margin + kpiW / 2, y + 12.5, { align: 'center' });
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_EMERALD);
-  doc.text(`Promedio: $${data.promedioUtilidadMensual.toFixed(2)}/mes`, margin + kpiW / 2, y + 17, { align: 'center' });
+  doc.text(`Promedio: ${formatUSD(data.promedioUtilidadMensual)}/mes`, margin + kpiW / 2, y + 17, { align: 'center' });
 
   // KPI 2: Total Entregado de Ruta
   doc.setFillColor(...COLOR_BG_ROW);
@@ -96,10 +78,10 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
   doc.setTextColor(...COLOR_DARK);
   doc.text('TOTAL ENTREGADO DE RUTA', margin + kpiW + 3 + kpiW / 2, y + 5.5, { align: 'center' });
   doc.setFontSize(11);
-  doc.text(`$${data.totalEntregadoRuta.toFixed(2)}`, margin + kpiW + 3 + kpiW / 2, y + 12.5, { align: 'center' });
+  doc.text(formatUSD(data.totalEntregadoRuta), margin + kpiW + 3 + kpiW / 2, y + 12.5, { align: 'center' });
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_MUTED);
-  doc.text(`Producción: $${data.totalProduccionRuta.toFixed(2)}`, margin + kpiW + 3 + kpiW / 2, y + 17, { align: 'center' });
+  doc.text(`Producción: ${formatUSD(data.totalProduccionRuta)}`, margin + kpiW + 3 + kpiW / 2, y + 17, { align: 'center' });
 
   // KPI 3: Gastos Totales del Socio
   doc.setFillColor(...COLOR_BG_ROW);
@@ -110,7 +92,7 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
   doc.setTextColor(...COLOR_DARK);
   doc.text('GASTOS TOTALES DEL SOCIO', margin + (kpiW + 3) * 2 + kpiW / 2, y + 5.5, { align: 'center' });
   doc.setFontSize(11);
-  doc.text(`$${data.totalGastosSocio.toFixed(2)}`, margin + (kpiW + 3) * 2 + kpiW / 2, y + 12.5, { align: 'center' });
+  doc.text(formatUSD(data.totalGastosSocio), margin + (kpiW + 3) * 2 + kpiW / 2, y + 12.5, { align: 'center' });
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_AMBER);
   doc.text(`Margen Neto: ${data.margenPromedioPct.toFixed(1)}%`, margin + (kpiW + 3) * 2 + kpiW / 2, y + 17, { align: 'center' });
@@ -146,21 +128,20 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
     doc.setFont('helvetica', m.hasActivity ? 'bold' : 'normal');
     doc.setFontSize(7);
     doc.setTextColor(...COLOR_DARK);
-
     doc.text(m.monthName, margin + 3, y + 4.2);
-    doc.text(`$${m.produccionRuta.toFixed(2)}`, margin + 50, y + 4.2, { align: 'right' });
-    doc.text(`$${m.egresosRuta.toFixed(2)}`, margin + 82, y + 4.2, { align: 'right' });
-    doc.text(`$${m.entregadoRuta.toFixed(2)}`, margin + 115, y + 4.2, { align: 'right' });
-    doc.text(`$${m.gastosSocio.toFixed(2)}`, margin + 148, y + 4.2, { align: 'right' });
+    doc.text(formatUSD(m.produccionRuta), margin + 50, y + 4.2, { align: 'right' });
+    doc.text(formatUSD(m.egresosRuta), margin + 82, y + 4.2, { align: 'right' });
+    doc.text(formatUSD(m.entregadoRuta), margin + 115, y + 4.2, { align: 'right' });
+    doc.text(formatUSD(m.gastosSocio), margin + 148, y + 4.2, { align: 'right' });
 
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(m.utilidadNeta >= 0 ? COLOR_EMERALD[0] : 159, m.utilidadNeta >= 0 ? COLOR_EMERALD[1] : 18, m.utilidadNeta >= 0 ? COLOR_EMERALD[2] : 57);
-    doc.text(`$${m.utilidadNeta.toFixed(2)}`, margin + contentWidth - 3, y + 4.2, { align: 'right' });
+    const utilColor = m.utilidadNeta >= 0 ? COLOR_EMERALD : COLOR_ROSE;
+    doc.setTextColor(utilColor[0], utilColor[1], utilColor[2]);
+    doc.text(formatUSD(m.utilidadNeta), margin + contentWidth - 3, y + 4.2, { align: 'right' });
 
     doc.setDrawColor(235, 235, 235);
     doc.setLineWidth(0.1);
     doc.line(margin, y + 6, margin + contentWidth, y + 6);
-
     y += 6;
   });
 
@@ -171,11 +152,13 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_PRIMARY);
   doc.text('TOTALES ANUALES', margin + 3, y + 4.8);
-  doc.text(`$${data.totalProduccionRuta.toFixed(2)}`, margin + 50, y + 4.8, { align: 'right' });
-  doc.text(`$${data.totalEgresosRuta.toFixed(2)}`, margin + 82, y + 4.8, { align: 'right' });
-  doc.text(`$${data.totalEntregadoRuta.toFixed(2)}`, margin + 115, y + 4.8, { align: 'right' });
-  doc.text(`$${data.totalGastosSocio.toFixed(2)}`, margin + 148, y + 4.8, { align: 'right' });
-  doc.text(`$${data.totalUtilidadNeta.toFixed(2)}`, margin + contentWidth - 3, y + 4.8, { align: 'right' });
+  doc.text(formatUSD(data.totalProduccionRuta), margin + 50, y + 4.8, { align: 'right' });
+  doc.text(formatUSD(data.totalEgresosRuta), margin + 82, y + 4.8, { align: 'right' });
+  doc.text(formatUSD(data.totalEntregadoRuta), margin + 115, y + 4.8, { align: 'right' });
+  doc.text(formatUSD(data.totalGastosSocio), margin + 148, y + 4.8, { align: 'right' });
+  const totUtilColor = data.totalUtilidadNeta >= 0 ? COLOR_EMERALD : COLOR_ROSE;
+  doc.setTextColor(totUtilColor[0], totUtilColor[1], totUtilColor[2]);
+  doc.text(formatUSD(data.totalUtilidadNeta), margin + contentWidth - 3, y + 4.8, { align: 'right' });
 
   y += 11;
 
@@ -202,7 +185,6 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
     { id: 'OTROS', label: '📦 Otros Gastos Menores' },
   ];
 
-  // Grid 2 columnas para categorías
   const colW = (contentWidth - 6) / 2;
   categories.forEach((cat, idx) => {
     const val = data.categoryTotals[cat.id] || 0;
@@ -222,7 +204,7 @@ export async function generateOwnerAnnualPDF(data: OwnerAnnualReportData): Promi
     doc.text(cat.label, itemX + 2.5, itemY + 4.5);
 
     doc.setFont('helvetica', 'bold');
-    doc.text(`$${val.toFixed(2)} (${pct}%)`, itemX + colW - 2.5, itemY + 4.5, { align: 'right' });
+    doc.text(`${formatUSD(val)} (${pct}%)`, itemX + colW - 2.5, itemY + 4.5, { align: 'right' });
   });
 
   y += Math.ceil(categories.length / 2) * 8 + 6;

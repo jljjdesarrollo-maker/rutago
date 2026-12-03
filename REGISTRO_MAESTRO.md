@@ -7123,3 +7123,37 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test tests/`):** **300 de 300 pruebas aprobadas al 100%** (0 fallos, 1,887 aserciones en 44 archivos), incluyendo las 6 pruebas nuevas en \`tests/gastos-edicion-socio.test.ts\` (eliminación parcial \`$30 + $20 = $50\`, eliminación total \`$0.00\`, \`cajaComun > 0\` vs \`=== 0\`, fallback histórico sin \`trips\`, validación estricta y blindaje de transacción atómica \`db.$transaction\` + control por rol \`SOCIO/ADMIN\`).
   - **ESLint & TypeScript:** \`eslint\` limpio (0 errores/warnings) en los 5 archivos intervenidos (\`canonical-record-payload.ts\`, \`api/records/route.ts\`, \`RecordDetail.tsx\`, \`HomeScreenVT.tsx\`, \`tests/gastos-edicion-socio.test.ts\`) y cero errores TypeScript en el código nuevo.
   - **Respaldo en \`download/\`:** \`download/RutaGo_Contexto_Maestro_v3.61.88.md\`.
+
+---
+
+### 📊 46. Cierre del Año SSOT, Eliminación de Fallback Hardcodeado y No-Duplicidad Contable (v3.61.89)
+
+* **Fecha:** 2026-12-03
+* **Versión:** `v3.61.89`
+* **Estado:** 🟢 **IMPLEMENTADO, CERTIFICADO EN PRUEBAS UNITARIAS Y LINT, Y DESPLEGADO**
+* **Contexto y Causa Raíz Auditada:**
+  - En `OwnerAnnualReportModal.tsx` (*Cierre del Año · Liquidación Anual Acumulada*), las columnas de Octubre y Noviembre mostraban `$0.00` en `PROD. RUTA`, `EGRESOS RUTA` y `ENTREGADO`, mientras Agosto (`$12,334.75`) y Septiembre (`$4,260.72`) quedaban congelados y `GASTOS SOCIO` mostraba sumas infladas (`Mayo $179.00`, `Agosto $809.64`, `Septiembre $3,678.89`, `Octubre $1,109.10`, `Noviembre $906.00`) con formato `$-179.00`.
+  - **Causas identificadas en código:**
+    1. `annualData = useMemo(..., [selectedYear, busId, allExpenses])` omitía `dbMonthsData` en sus dependencias, impidiendo recalcular la tabla tras la respuesta del servidor y dejando activo `routeFallbackData` duro.
+    2. `monthsToFetch` omitía Marzo–Junio (`[3, 4, 5, 6]`) y el `useEffect` omitía `busId` y `socioId`.
+    3. `OwnerAnnualReportModal.tsx` y `OwnerComparisonReportModal.tsx` sumaban todos los `OwnerExpense` sin aplicar `isDirectOwnerExpense(...)` (`v3.60.25`), duplicando gastos `AYUDANTE_RUTA` ya descontados en ruta e incluyendo eventuales `ANULADO`/muestras demo.
+    4. Ambos reportes y `generate-owner-annual-pdf.ts` formateaban montos con `${val.toFixed(2)}` en lugar de `formatUSD` (`v3.61.86`).
+* **Cambios Implementados (`v3.61.89`):**
+  1. **`src/lib/owner-annual-summary.ts` (Nuevo motor puro SSOT):**
+     - `buildAnnualAuditSummary(...)` procesa los 12 meses (`1..12`) desde `DailyRecord` reales sin `routeFallbackData` hardcodeado.
+     - Reutiliza `isDirectOwnerExpense`, `roundCurrency2` y `formatUSD` de `src/lib/monthly-audit-statement.ts` para garantizar paridad exacta 1:1 con el Estado de Resultados Mensual y cumplimiento estricto de No-Duplicidad Contable (`v3.60.25`).
+     - Aísla gastos por unidad física (`normalizeAnnualBusNumber`) y descarta muestras demo (`EXP-AUG-*`, `EXP-SEP-*`, `demo-exp-*`) cuando `allowBus01DemoSamples === false`.
+  2. **`src/app/api/reports/route.ts` (`type=annual` + Blindaje Multi-Tenant):**
+     - Nueva rama `type === 'annual'` en 1 sola petición para todo el año fiscal (`YYYY-01-01..YYYY-12-31`), consultando `DailyRecord` en proyección escalar liviana (sin `photoUrl`, `trips` ni `expenses`) y `OwnerExpense` (`status != 'ANULADO'`).
+     - Helper `resolveSocioAllowedBusVariants(socioId)` para filtrar `OwnerExpense` y `DailyRecord` por las unidades reales del socio incluso cuando `busId === 'TODOS'`.
+  3. **`src/components/socio/OwnerAnnualReportModal.tsx`, `src/lib/generate-owner-annual-pdf.ts` y `src/components/socio/OwnerComparisonReportModal.tsx`:**
+     - `OwnerAnnualReportModal.tsx`: `useEffect` único `[isOpen, selectedYear, busId, socioId]` consumiendo `type=annual`, contingencia offline limpia usando `buildAnnualAuditSummary` sin cifras falsas, y estandarización total con `formatUSD`.
+     - `generate-owner-annual-pdf.ts`: estandarización monetaria completa con `formatUSD` (`-$0,000.00`).
+     - `OwnerComparisonReportModal.tsx`: eliminación de fallback duro de Agosto/Septiembre, filtro `isDirectOwnerExpense`, dependencia `[isOpen, monthAKey, monthBKey, busId, socioId]`, opciones de Noviembre/Diciembre y `formatUSD`.
+  4. **`tests/annual-report-ssot.test.ts`, `package.json` y `src/components/transport/HomeScreenVT.tsx`:**
+     - Nueva suite unitaria certificando 12 meses completos, No-Duplicidad (`ANULADO`, `AYUDANTE_RUTA`, demos), aislamiento multi-tenant, paridad exacta con `buildMonthlyAuditStatement` y `formatUSD`.
+     - Incremento de versión a `v3.61.89` y respaldo en `download/RutaGo_Contexto_Maestro_v3.61.89.md`.
+* **Certificación Técnica (`v3.61.89`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **305 de 305 pruebas aprobadas al 100%** (0 fallos, 1,939 aserciones en 45 archivos), incluyendo las 5 pruebas nuevas en `tests/annual-report-ssot.test.ts`.
+  - **ESLint & TypeScript:** `eslint` limpio (0 errores/warnings) en los 7 archivos intervenidos y cero errores TypeScript en todo el código nuevo/modificado de `src/`.
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.89.md`.

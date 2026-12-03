@@ -3,20 +3,22 @@ import {
   X,
   FileDown,
   Calendar,
-  DollarSign,
-  TrendingUp,
   Award,
   AlertCircle,
   BarChart3,
-  Layers,
-  ArrowUpRight,
+  Loader2,
 } from 'lucide-react';
 import { OwnerExpense, OWNER_EXPENSE_CATEGORIES } from '../../types/expenses';
 import {
   generateOwnerAnnualPDF,
-  MonthAnnualRow,
   OwnerAnnualReportData,
 } from '../../lib/generate-owner-annual-pdf';
+import {
+  AnnualAuditSummaryPayload,
+  buildAnnualAuditSummary,
+  normalizeAnnualBusNumber,
+} from '../../lib/owner-annual-summary';
+import { formatUSD } from '../../lib/monthly-audit-statement';
 
 interface Props {
   isOpen: boolean;
@@ -25,11 +27,6 @@ interface Props {
   socioId?: string;
   allExpenses: OwnerExpense[];
 }
-
-const MONTH_NAMES = [
-  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
-];
 
 export default function OwnerAnnualReportModal({
   isOpen,
@@ -40,170 +37,82 @@ export default function OwnerAnnualReportModal({
 }: Props) {
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState<boolean>(false);
-  const [dbMonthsData, setDbMonthsData] = useState<Record<number, { prod: number; egresos: number; entregado: number }>>({});
+  const [backendSummary, setBackendSummary] = useState<AnnualAuditSummaryPayload | null>(null);
   const [loadingData, setLoadingData] = useState<boolean>(false);
+  const [isOfflineFallback, setIsOfflineFallback] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isOpen) return;
     let isMounted = true;
     setLoadingData(true);
+    setIsOfflineFallback(false);
 
-    const fetchYearData = async () => {
+    const fetchAnnualData = async () => {
       try {
-        const busParam = busId && busId !== 'TODOS' ? `&busId=${encodeURIComponent(busId)}` : '';
-        const socioParam = socioId && socioId !== 'TODOS' ? `&socioId=${encodeURIComponent(socioId)}` : '';
+        const busParam =
+          busId && busId !== 'TODOS' ? `&busId=${encodeURIComponent(busId)}` : '';
+        const socioParam =
+          socioId && socioId !== 'TODOS' ? `&socioId=${encodeURIComponent(socioId)}` : '';
 
-        // Consultar cada mes que tenga potenciales registros (o los 12 meses)
-        const monthsToFetch = [1, 2, 7, 8, 9, 10, 11, 12];
-        const results = await Promise.all(
-          monthsToFetch.map(async (m) => {
-            try {
-              const res = await fetch(`/api/reports?type=monthly&year=${selectedYear}&month=${m}${busParam}${socioParam}`);
-              if (res.ok) {
-                const data = await res.json();
-                if (data && data.totals && (data.totals.production > 0 || data.dailySummaries?.length > 0)) {
-                  const t = data.totals;
-                  const prod = t.production || 0;
-                  const gastosCarretera = t.gastos || 0;
-                  const tickets = t.tickets || 0;
-                  const egresos = gastosCarretera + tickets;
-                  const ay = t.entregaAyudante || 0;
-                  const cia = t.entregaCompania || 0;
-                  const entregado = t.totalEntregado || (ay + cia);
-                  return { m, prod, egresos, entregado };
-                }
-              }
-            } catch (e) {
-              // ignore
-            }
-            return null;
-          })
+        const res = await fetch(
+          `/api/reports?type=annual&year=${selectedYear}${busParam}${socioParam}`
         );
-
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
         if (isMounted) {
-          const map: Record<number, { prod: number; egresos: number; entregado: number }> = {};
-          results.forEach((r) => {
-            if (r) {
-              map[r.m] = { prod: r.prod, egresos: r.egresos, entregado: r.entregado };
-            }
-          });
-          setDbMonthsData(map);
+          if (data?.annualSummary) {
+            setBackendSummary(data.annualSummary as AnnualAuditSummaryPayload);
+            setIsOfflineFallback(false);
+          } else {
+            setBackendSummary(null);
+            setIsOfflineFallback(true);
+          }
+        }
+      } catch {
+        if (isMounted) {
+          setBackendSummary(null);
+          setIsOfflineFallback(true);
+        }
+      } finally {
+        if (isMounted) {
           setLoadingData(false);
         }
-      } catch (err) {
-        if (isMounted) setLoadingData(false);
       }
     };
 
-    fetchYearData();
+    fetchAnnualData();
     return () => {
       isMounted = false;
     };
-  }, [isOpen, selectedYear]);
+  }, [isOpen, selectedYear, busId, socioId]);
 
-  // Consolidado mensual para los 12 meses
-  const annualData = useMemo(() => {
-    // Datos auditados de respaldo en caso de offline
-    const routeFallbackData: Record<number, { prod: number; egresos: number; entregado: number }> = {
-      8: { prod: 12334.75, egresos: 8419.50, entregado: 3915.25 }, // Agosto 2026
-      9: { prod: 4260.72, egresos: 3257.50, entregado: 1003.22 }, // Septiembre 2026 (al 14/09)
-    };
-
-    const months: MonthAnnualRow[] = [];
-    let totalProduccionRuta = 0;
-    let totalEgresosRuta = 0;
-    let totalEntregadoRuta = 0;
-    let totalGastosSocio = 0;
-    let totalUtilidadNeta = 0;
-    let activeMonthsCount = 0;
-
-    const categoryTotals: Record<string, number> = {};
-
-    for (let m = 1; m <= 12; m++) {
-      const monthStr = m < 10 ? `0${m}` : `${m}`;
-      const ym = `${selectedYear}-${monthStr}`;
-
-      const known = dbMonthsData[m] || routeFallbackData[m] || { prod: 0, egresos: 0, entregado: 0 };
-      const prod = known.prod;
-      const egresos = known.egresos;
-      const entregado = known.entregado;
-
-      // Gastos del socio en este mes
-      const monthExp = allExpenses.filter((e) => e.expenseDate.startsWith(ym));
-      const gastosMes = monthExp.reduce((sum, e) => sum + (e.totalAmount || 0), 0);
-
-      monthExp.forEach((e) => {
-        categoryTotals[e.category] = (categoryTotals[e.category] || 0) + (e.totalAmount || 0);
-      });
-
-      const utilidadNeta = entregado - gastosMes;
-      const margenPct = prod > 0 ? (utilidadNeta / prod) * 100 : 0;
-      const hasActivity = prod > 0 || gastosMes > 0;
-
-      if (hasActivity) {
-        activeMonthsCount++;
-        totalProduccionRuta += prod;
-        totalEgresosRuta += egresos;
-        totalEntregadoRuta += entregado;
-        totalGastosSocio += gastosMes;
-        totalUtilidadNeta += utilidadNeta;
-      }
-
-      months.push({
-        monthNumber: m,
-        monthName: MONTH_NAMES[m - 1],
-        produccionRuta: prod,
-        egresosRuta: egresos,
-        entregadoRuta: entregado,
-        gastosSocio: gastosMes,
-        utilidadNeta,
-        margenPct,
-        hasActivity,
-      });
+  const annualData: AnnualAuditSummaryPayload = useMemo(() => {
+    if (backendSummary) {
+      return backendSummary;
     }
 
-    const promedioUtilidadMensual =
-      activeMonthsCount > 0 ? totalUtilidadNeta / activeMonthsCount : 0;
-    const margenPromedioPct =
-      totalProduccionRuta > 0 ? (totalUtilidadNeta / totalProduccionRuta) * 100 : 0;
+    const cleanBusNum = normalizeAnnualBusNumber(busId);
+    const allowBus01DemoSamples =
+      (!cleanBusNum || cleanBusNum === '01') &&
+      (!socioId || socioId === 'TODOS');
 
-    // Identificar mejor mes y mes de mayor gasto
-    const activeMonths = months.filter((m) => m.hasActivity);
-    let bestMonth = '';
-    let highestExpenseMonth = '';
-
-    if (activeMonths.length > 0) {
-      const best = [...activeMonths].sort((a, b) => b.utilidadNeta - a.utilidadNeta)[0];
-      bestMonth = `${best.monthName} ($${best.utilidadNeta.toFixed(2)})`;
-
-      const highestExp = [...activeMonths].sort((a, b) => b.gastosSocio - a.gastosSocio)[0];
-      highestExpenseMonth = `${highestExp.monthName} ($${highestExp.gastosSocio.toFixed(2)})`;
-    }
-
-    return {
-      busId,
+    return buildAnnualAuditSummary({
       year: selectedYear,
-      months,
-      totalProduccionRuta,
-      totalEgresosRuta,
-      totalEntregadoRuta,
-      totalGastosSocio,
-      totalUtilidadNeta,
-      margenPromedioPct,
-      promedioUtilidadMensual,
-      bestMonth,
-      highestExpenseMonth,
-      categoryTotals,
-      activeMonthsCount,
-    };
-  }, [selectedYear, busId, allExpenses]);
+      busId: cleanBusNum ? `BUS-${cleanBusNum}` : busId || 'BUS-01',
+      records: [],
+      ownerExpenses: allExpenses,
+      allowBus01DemoSamples,
+    });
+  }, [backendSummary, selectedYear, busId, socioId, allExpenses]);
 
   const handleDownloadPDF = async () => {
     try {
       setIsGeneratingPDF(true);
       const reportData: OwnerAnnualReportData = {
-        busId,
-        year: selectedYear,
+        busId: annualData.busId || busId,
+        year: annualData.year,
         months: annualData.months,
         totalProduccionRuta: annualData.totalProduccionRuta,
         totalEgresosRuta: annualData.totalEgresosRuta,
@@ -215,6 +124,7 @@ export default function OwnerAnnualReportModal({
         bestMonth: annualData.bestMonth,
         highestExpenseMonth: annualData.highestExpenseMonth,
         categoryTotals: annualData.categoryTotals,
+        activeMonthsCount: annualData.activeMonthsCount,
       };
       await generateOwnerAnnualPDF(reportData);
     } catch (err) {
@@ -270,12 +180,23 @@ export default function OwnerAnnualReportModal({
               <option value={2026}>2026</option>
               <option value={2025}>2025</option>
             </select>
+            {loadingData && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Consultando...
+              </span>
+            )}
+            {!loadingData && isOfflineFallback && (
+              <span className="text-[11px] text-amber-700 font-semibold">
+                Modo local (sin conexión al servidor)
+              </span>
+            )}
           </div>
 
           <button
             id="btn-download-annual-pdf"
             onClick={handleDownloadPDF}
-            disabled={isGeneratingPDF}
+            disabled={isGeneratingPDF || loadingData}
             className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition disabled:opacity-50 cursor-pointer"
           >
             <FileDown className="w-4 h-4" />
@@ -288,15 +209,33 @@ export default function OwnerAnnualReportModal({
           {/* TARJETAS EJECUTIVAS ANUALES */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {/* Tarjeta 1: Utilidad Neta Anual */}
-            <div className="bg-emerald-50/80 border-2 border-emerald-300 rounded-2xl p-3.5 shadow-xs">
-              <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
+            <div
+              className={`border-2 rounded-2xl p-3.5 shadow-xs ${
+                annualData.totalUtilidadNeta >= 0
+                  ? 'bg-emerald-50/80 border-emerald-300'
+                  : 'bg-rose-50/80 border-rose-300'
+              }`}
+            >
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider block ${
+                  annualData.totalUtilidadNeta >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                }`}
+              >
                 Utilidad Neta Anual
               </span>
-              <div className="text-2xl font-black text-emerald-900 mt-1">
-                ${annualData.totalUtilidadNeta.toFixed(2)}
+              <div
+                className={`text-2xl font-black mt-1 ${
+                  annualData.totalUtilidadNeta >= 0 ? 'text-emerald-900' : 'text-rose-900'
+                }`}
+              >
+                {formatUSD(annualData.totalUtilidadNeta)}
               </div>
-              <span className="text-[11px] text-emerald-700 font-medium block mt-0.5">
-                Promedio: ${annualData.promedioUtilidadMensual.toFixed(2)}/mes
+              <span
+                className={`text-[11px] font-medium block mt-0.5 ${
+                  annualData.totalUtilidadNeta >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                }`}
+              >
+                Promedio: {formatUSD(annualData.promedioUtilidadMensual)}/mes
               </span>
             </div>
 
@@ -306,10 +245,10 @@ export default function OwnerAnnualReportModal({
                 Total Entregado Ruta
               </span>
               <div className="text-2xl font-black text-gray-800 mt-1">
-                ${annualData.totalEntregadoRuta.toFixed(2)}
+                {formatUSD(annualData.totalEntregadoRuta)}
               </div>
               <span className="text-[11px] text-gray-500 font-medium block mt-0.5">
-                Producción: ${annualData.totalProduccionRuta.toFixed(2)}
+                Producción: {formatUSD(annualData.totalProduccionRuta)}
               </span>
             </div>
 
@@ -319,7 +258,7 @@ export default function OwnerAnnualReportModal({
                 Gastos del Bus (Socio)
               </span>
               <div className="text-2xl font-black text-rose-700 mt-1">
-                ${annualData.totalGastosSocio.toFixed(2)}
+                {formatUSD(annualData.totalGastosSocio)}
               </div>
               <span className="text-[11px] text-gray-500 font-medium block mt-0.5">
                 Margen Rentabilidad: {annualData.margenPromedioPct.toFixed(1)}%
@@ -383,16 +322,16 @@ export default function OwnerAnnualReportModal({
                         {m.monthName}
                       </td>
                       <td className="py-2 px-3 text-right">
-                        ${m.produccionRuta.toFixed(2)}
+                        {formatUSD(m.produccionRuta)}
                       </td>
                       <td className="py-2 px-3 text-right text-gray-500">
-                        ${m.egresosRuta.toFixed(2)}
+                        {formatUSD(m.egresosRuta)}
                       </td>
                       <td className="py-2 px-3 text-right font-medium text-emerald-800">
-                        ${m.entregadoRuta.toFixed(2)}
+                        {formatUSD(m.entregadoRuta)}
                       </td>
                       <td className="py-2 px-3 text-right font-medium text-rose-700">
-                        ${m.gastosSocio.toFixed(2)}
+                        {formatUSD(m.gastosSocio)}
                       </td>
                       <td
                         className={`py-2 px-3 text-right font-black ${
@@ -403,7 +342,7 @@ export default function OwnerAnnualReportModal({
                             : 'text-gray-400'
                         }`}
                       >
-                        ${m.utilidadNeta.toFixed(2)}
+                        {formatUSD(m.utilidadNeta)}
                       </td>
                     </tr>
                   ))}
@@ -412,19 +351,25 @@ export default function OwnerAnnualReportModal({
                   <tr>
                     <td className="py-2.5 px-3">TOTAL ANUAL</td>
                     <td className="py-2.5 px-3 text-right">
-                      ${annualData.totalProduccionRuta.toFixed(2)}
+                      {formatUSD(annualData.totalProduccionRuta)}
                     </td>
                     <td className="py-2.5 px-3 text-right">
-                      ${annualData.totalEgresosRuta.toFixed(2)}
+                      {formatUSD(annualData.totalEgresosRuta)}
                     </td>
                     <td className="py-2.5 px-3 text-right text-emerald-800">
-                      ${annualData.totalEntregadoRuta.toFixed(2)}
+                      {formatUSD(annualData.totalEntregadoRuta)}
                     </td>
                     <td className="py-2.5 px-3 text-right text-rose-800">
-                      ${annualData.totalGastosSocio.toFixed(2)}
+                      {formatUSD(annualData.totalGastosSocio)}
                     </td>
-                    <td className="py-2.5 px-3 text-right text-emerald-800 text-sm font-black">
-                      ${annualData.totalUtilidadNeta.toFixed(2)}
+                    <td
+                      className={`py-2.5 px-3 text-right text-sm font-black ${
+                        annualData.totalUtilidadNeta >= 0
+                          ? 'text-emerald-800'
+                          : 'text-rose-800'
+                      }`}
+                    >
+                      {formatUSD(annualData.totalUtilidadNeta)}
                     </td>
                   </tr>
                 </tfoot>
@@ -437,7 +382,6 @@ export default function OwnerAnnualReportModal({
             <h3 className="text-xs font-black text-[#3A3A3A] uppercase tracking-wider">
               Distribución Anual de Gastos del Socio por Categoría
             </h3>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               {OWNER_EXPENSE_CATEGORIES.map((cat) => {
                 const total = annualData.categoryTotals[cat.id] || 0;
@@ -445,7 +389,6 @@ export default function OwnerAnnualReportModal({
                   annualData.totalGastosSocio > 0
                     ? (total / annualData.totalGastosSocio) * 100
                     : 0;
-
                 return (
                   <div
                     key={cat.id}
@@ -460,7 +403,7 @@ export default function OwnerAnnualReportModal({
                         </span>
                       </div>
                     </div>
-                    <span className="font-black text-gray-900">${total.toFixed(2)}</span>
+                    <span className="font-black text-gray-900">{formatUSD(total)}</span>
                   </div>
                 );
               })}
@@ -472,7 +415,11 @@ export default function OwnerAnnualReportModal({
         <div className="p-3 bg-gray-50 border-t border-gray-100 flex items-center justify-between">
           <span className="text-xs text-gray-500 font-medium">
             Rentabilidad Neta Anual:{' '}
-            <strong className="text-emerald-800 font-bold">
+            <strong
+              className={`font-bold ${
+                annualData.margenPromedioPct >= 0 ? 'text-emerald-800' : 'text-rose-800'
+              }`}
+            >
               {annualData.margenPromedioPct.toFixed(1)}%
             </strong>
           </span>
