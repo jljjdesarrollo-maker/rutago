@@ -107,7 +107,9 @@ import {
   resolverCascadaEstacion,
   getCategoriaContablePorEstacion,
   reconciliarMantenimientosConHistorial,
+  pushEstadoItemsAlServidor,
 } from '@/lib/mantenimiento-estaciones';
+import { syncMantenimientoBidireccional } from '@/lib/mantenimiento-sync';
 
 export interface MantenimientoBusItem {
   id: string;
@@ -882,6 +884,11 @@ export function MantenimientoScreen({
 
   useEffect(() => {
     recargarCarteraYParadas();
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      syncMantenimientoBidireccional(activeBusId)
+        .then(() => recargarCarteraYParadas())
+        .catch(() => {});
+    }
     const handleSync = () => recargarCarteraYParadas();
     window.addEventListener('rg_owner_expenses_sync', handleSync);
     window.addEventListener('rg_paradas_pago_updated', handleSync);
@@ -1532,9 +1539,13 @@ export function MantenimientoScreen({
       });
 
       // 2. Sincronizar en Base de Datos Central (soporta tanto costo > 0 como costo $0)
+      pushEstadoItemsAlServidor(activeBusId, {
+        'MNT-BOCINAS-DEL': { ultimoKm: km, fechaUltimo: fechaFinal, tallerMecanico: tallerStr, costoEstimado: Math.round((costoTotal / 2) * 100) / 100 },
+        'MNT-BOCINAS-POST': { ultimoKm: km, fechaUltimo: fechaFinal, tallerMecanico: tallerStr, costoEstimado: Math.round((costoTotal / 2) * 100) / 100 },
+      });
       const descCombo4 = costoTotal > 0
-        ? `Engrase Integral Combo 4 Ruedas (Bocinas Delanteras 60k + Posteriores 50k)`
-        : `Engrase Integral Combo 4 Ruedas (Bocinas Delanteras 60k + Posteriores 50k) - Sin costo / Garantía`;
+        ? `Engrase Integral Combo 4 Ruedas [MNT-BOCINAS-DEL, MNT-BOCINAS-POST] (Km ${km.toLocaleString()})`
+        : `Engrase Integral Combo 4 Ruedas [MNT-BOCINAS-DEL, MNT-BOCINAS-POST] (Km ${km.toLocaleString()}) - Sin costo / Garantía`;
 
       saveOwnerExpenseToApi({
         id: expenseId,
@@ -1740,9 +1751,19 @@ export function MantenimientoScreen({
         createdAt: new Date().toISOString(),
       });
 
+      if (editingItem.codigo) {
+        pushEstadoItemsAlServidor(activeBusId, {
+          [editingItem.codigo]: {
+            ultimoKm: km,
+            fechaUltimo: fechaFinal,
+            tallerMecanico: tallerStr,
+            costoEstimado: costoNum > 0 ? costoNum : editingItem.costoEstimado,
+          },
+        }, true);
+      }
       const descGasto = costoNum > 0
-        ? `${editingItem.nombre} (Km ${km.toLocaleString()}) - ${tallerStr}`
-        : `${editingItem.nombre} (Km ${km.toLocaleString()}) - ${tallerStr} [Sin costo / Garantía]`;
+        ? `[${editingItem.codigo || 'MNT-ITEM'}] ${editingItem.nombre} (Km ${km.toLocaleString()}) - ${tallerStr}`
+        : `[${editingItem.codigo || 'MNT-ITEM'}] ${editingItem.nombre} (Km ${km.toLocaleString()}) - ${tallerStr} [Sin costo / Garantía]`;
 
       saveOwnerExpenseToApi({
         id: expenseId,

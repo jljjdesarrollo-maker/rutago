@@ -27,6 +27,8 @@ import {
   getCategoriaContablePorEstacion,
   resolverCascadaEstacion,
   ComboUnidadItem,
+  pushEstadoItemsAlServidor,
+  type EstadoMantenimientoItem,
 } from '@/lib/mantenimiento-estaciones';
 import {
   MantenimientoCatalogoItem,
@@ -404,13 +406,23 @@ export function MantenimientoEstacionesModal({
     const listaFinal = [...itemsActualizados, ...itemsNuevosParaAgregar];
     saveItems(listaFinal);
 
+    const estadoUpdates: Record<string, EstadoMantenimientoItem> = {};
+    const costoPorItemEstado = costoTotal > 0 ? Math.round(costoTotal / Math.max(1, codigosSet.size)) : undefined;
+    estacionCodigosSeleccionados.forEach((cod) => {
+      estadoUpdates[cod] = {
+        ultimoKm: kmServicio,
+        fechaUltimo: fechaFinal,
+        tallerMecanico: tallerStr,
+        ...(costoPorItemEstado ? { costoEstimado: costoPorItemEstado } : {}),
+      };
+    });
+    pushEstadoItemsAlServidor(activeBusId, estadoUpdates);
+
     // Contabilidad y Parada
     try {
       const categoriaContable = getCategoriaContablePorEstacion(estacionId);
-      const nombresRealizados = estacionCodigosSeleccionados
-        .map(c => mapCatalogo.get(c)?.nombre || c)
-        .slice(0, 3)
-        .join(', ');
+      const listaNombres = estacionCodigosSeleccionados.map(c => mapCatalogo.get(c)?.nombre || c);
+      const nombresRealizados = listaNombres.join(', ');
 
       const expenseId = `exp-mnt-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
       let paidAmount = 0;
@@ -455,15 +467,14 @@ export function MantenimientoEstacionesModal({
           socioModalidad = 'CREDITO_FIADO';
         }
 
+        const descConCodigos = `Taller ${config.nombre}: ${nombresRealizados} [${estacionCodigosSeleccionados.join(', ')}] (Km ${kmServicio.toLocaleString()})`;
         saveOwnerExpense({
           id: expenseId,
           busId: activeBusId,
           expenseDate: fechaFinal,
           createdAt: new Date().toISOString(),
           category: categoriaContable,
-          description: `Taller ${config.nombre}: ${nombresRealizados}${
-            estacionCodigosSeleccionados.length > 3 ? '...' : ''
-          }`,
+          description: descConCodigos,
           totalAmount: costoTotal,
           paymentMethod: estacionMetodoPago,
           provider: tallerStr,
@@ -482,9 +493,7 @@ export function MantenimientoEstacionesModal({
           expenseDate: fechaFinal,
           createdAt: new Date().toISOString(),
           category: categoriaContable,
-          description: `Taller ${config.nombre}: ${nombresRealizados}${
-            estacionCodigosSeleccionados.length > 3 ? '...' : ''
-          }`,
+          description: descConCodigos,
           totalAmount: costoTotal,
           paymentMethod: estacionMetodoPago,
           provider: tallerStr,
@@ -517,7 +526,8 @@ export function MantenimientoEstacionesModal({
         esRetroactivo: esRetro,
         kmRodadosDesdeServicio: esRetro ? Math.max(0, kmTablero - kmServicio) : 0,
         codigosMantenimiento: estacionCodigosSeleccionados,
-        itemsRealizados: nombresRealizados ? [nombresRealizados] : [],
+        itemsRealizados: listaNombres,
+        detalleTrabajo: `${config.nombre}: ${nombresRealizados}`,
         pagador: 'SOCIO',
         ownerExpenseId: expenseId,
         descontadoEnVT: false,

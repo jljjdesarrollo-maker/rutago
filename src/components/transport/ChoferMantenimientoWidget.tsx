@@ -61,7 +61,9 @@ import {
   syncMantenimientoConfigConServidor,
   esLaborPropiaChofer,
   getEstacionNaturalItem,
-  resolveMantenimientoItemsParaBus
+  resolveMantenimientoItemsParaBus,
+  pushEstadoItemsAlServidor,
+  type EstadoMantenimientoItem,
 } from '@/lib/mantenimiento-estaciones';
 import { syncMantenimientoBidireccional, flushMantenimientoOutbox, getMantenimientoOutbox } from '@/lib/mantenimiento-sync';
 import { MantenimientoSyncChip } from './MantenimientoSyncDiagnostic';
@@ -397,6 +399,7 @@ export function ChoferMantenimientoWidget({
     };
     window.addEventListener('rg_mantenimiento_intervalo_updated', handleIntervaloUpdated);
     window.addEventListener('rg_catalogo_maestro_updated', handleConfigSync);
+    window.addEventListener('rg_mantenimientos_auto_reconciliados', handleConfigSync);
 
     const handleParadasSync = () => {
       setHistorialParadas(getParadasPagoByBus(activeBusId));
@@ -458,7 +461,11 @@ export function ChoferMantenimientoWidget({
     let initTimer: any = null;
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       initTimer = setTimeout(() => {
-        syncMantenimientoBidireccional(activeBusId).catch(() => {});
+        syncMantenimientoBidireccional(activeBusId).then(() => {
+          setItems(cargarItems(activeBusId));
+          setHistorialParadas(getParadasPagoByBus(activeBusId));
+          setOutboxCount(getMantenimientoOutbox().length);
+        }).catch(() => {});
         const busesList = getAllBuses();
         const current = busesList.find(b => b.id === activeBusId);
         const curDisco = current?.numeroDisco || '01';
@@ -477,6 +484,9 @@ export function ChoferMantenimientoWidget({
       unsubBus();
       unsubOdo();
       window.removeEventListener('rg_mantenimiento_config_sync', handleConfigSync);
+      window.removeEventListener('rg_mantenimiento_intervalo_updated', handleIntervaloUpdated);
+      window.removeEventListener('rg_catalogo_maestro_updated', handleConfigSync);
+      window.removeEventListener('rg_mantenimientos_auto_reconciliados', handleConfigSync);
       window.removeEventListener('rg_paradas_pago_updated', handleParadasSync);
       window.removeEventListener('rg_combo_unidad_actualizado', handleCombosSync);
       window.removeEventListener('rg_mantenimiento_outbox_updated', handleOutboxUpdate);
@@ -637,9 +647,20 @@ export function ChoferMantenimientoWidget({
       createdAt: new Date().toISOString(),
     });
 
+    if (modalItem.codigo) {
+      pushEstadoItemsAlServidor(activeBusId, {
+        [modalItem.codigo]: {
+          ultimoKm: km,
+          fechaUltimo: fechaFinal,
+          tallerMecanico: tallerFinal,
+          costoEstimado: costoNum > 0 ? costoNum : modalItem.costoEstimado,
+        },
+      });
+    }
+
     const descGasto = costoNum > 0
-      ? `${modalItem.nombre} (Km ${km.toLocaleString()}) - ${tallerFinal}`
-      : `${modalItem.nombre} (Km ${km.toLocaleString()}) - ${tallerFinal} [Sin costo / Garantía]`;
+      ? `[${modalItem.codigo || 'MNT-ITEM'}] ${modalItem.nombre} (Km ${km.toLocaleString()}) - ${tallerFinal}`
+      : `[${modalItem.codigo || 'MNT-ITEM'}] ${modalItem.nombre} (Km ${km.toLocaleString()}) - ${tallerFinal} [Sin costo / Garantía]`;
 
     saveOwnerExpenseToApi({
       id: expenseId,
@@ -838,11 +859,22 @@ export function ChoferMantenimientoWidget({
       createdAt: new Date().toISOString(),
     });
 
+    if (item.codigo) {
+      pushEstadoItemsAlServidor(activeBusId, {
+        [item.codigo]: {
+          ultimoKm: kmActual,
+          fechaUltimo: today,
+          tallerMecanico: 'Chofer (Mano de obra propia)',
+          costoEstimado: 0,
+        },
+      });
+    }
+
     saveOwnerExpenseToApi({
       id: expenseId,
       busId: activeBusId,
       category: 'OTROS',
-      description: `${item.nombre} (Km ${kmActual.toLocaleString()}) - Chofer [Mano de obra propia $0]`,
+      description: `[${item.codigo || 'MNT-RUTINA'}] ${item.nombre} (Km ${kmActual.toLocaleString()}) - Chofer [Mano de obra propia $0]`,
       provider: 'Chofer (Mano de obra propia)',
       totalAmount: 0,
       paidAmount: 0,
@@ -969,7 +1001,7 @@ export function ChoferMantenimientoWidget({
   };
 
   // Asentar Parada de Taller: RESIDUO INMUTABLE -> Reset inmediato de odómetro a 0 km transcurridos
-  const handleAsentarParadaChofer = () => {
+  const handleAsentarParadaChofer = async () => {
     if (!estacionSeleccionadaChofer) return;
     const config = ESTACIONES_SERVICIO_CONFIG[estacionSeleccionadaChofer];
     if (!config) return;
@@ -1169,6 +1201,18 @@ export function ChoferMantenimientoWidget({
         createdAt: new Date().toISOString(),
       });
 
+      // Persistir estadoItems en nube para sincronizar entre dispositivos
+      const estadoUpdatesEstacion: Record<string, EstadoMantenimientoItem> = {};
+      codigosMarcados.forEach((cod) => {
+        estadoUpdatesEstacion[cod] = {
+          ultimoKm: kmEfectivoServicio,
+          fechaUltimo: fechaEfectiva,
+          tallerMecanico: tallerCompleto,
+          costoEstimado: costoPorItem > 0 ? costoPorItem : undefined,
+        };
+      });
+      pushEstadoItemsAlServidor(activeBusId, estadoUpdatesEstacion);
+
       // 2. Sincronizar en Base de Datos Central (soporta tanto costo > 0 como costo $0 de garantía)
       // BLINDAJE CONTABLE EXPERTO: Si el pagador fue el ayudante y la fecha es anterior a hoy,
       // el valor YA fue liquidado en ruta por el ayudante ese día histórico.
@@ -1179,11 +1223,12 @@ export function ChoferMantenimientoWidget({
       const apiPaidAmount = esFechaAnteriorAyudante ? valorTotal : paidAmount;
       const apiPendingBalance = esFechaAnteriorAyudante ? 0 : pendingBalance;
       const apiPaymentMethod = esFechaAnteriorAyudante ? 'EFECTIVO' : paymentMethod;
+      const descConKm = `${descripcionContable} (Km ${kmEfectivoServicio.toLocaleString()})`;
       const apiDescripcion = pagadorChofer === 'AYUDANTE'
-        ? `[RUTA-AYUDANTE] ${descripcionContable}`
-        : descripcionContable;
+        ? `${esFechaAnteriorAyudante ? `[HISTÓRICO RUTA LIQUIDADO ${fechaEfectiva}] ` : '[RUTA-AYUDANTE] '}${descConKm}`
+        : descConKm;
 
-      saveOwnerExpenseToApi({
+      await saveOwnerExpenseToApi({
         id: expenseId,
         busId: activeBusId,
         category: getCategoriaContablePorEstacion(estacionSeleccionadaChofer) as any,
@@ -1348,7 +1393,7 @@ export function ChoferMantenimientoWidget({
     },
   ];
 
-  const handleGuardarComboLubricadora = () => {
+  const handleGuardarComboLubricadora = async () => {
     const km = parseInt(comboKm, 10);
     if (isNaN(km) || km <= 0) {
       toast({
@@ -1547,54 +1592,71 @@ export function ChoferMantenimientoWidget({
         createdAt: new Date().toISOString(),
       });
 
+      // Persistir estadoItems en nube para sincronizar aceite y filtros entre PC y celular
+      const estadoUpdatesLub: Record<string, EstadoMantenimientoItem> = {};
+      codigosComboRapido.forEach((cod) => {
+        estadoUpdatesLub[cod] = {
+          ultimoKm: kmEfectivoServicio,
+          fechaUltimo: fechaEfectiva,
+          tallerMecanico: tallerCompleto,
+          costoEstimado: costoPorItem > 0 ? costoPorItem : undefined,
+        };
+      });
+      pushEstadoItemsAlServidor(activeBusId, estadoUpdatesLub);
+
       // 2. Sincronizar en Base de Datos Central (soporta tanto costo > 0 como costo $0 de garantía)
       // BLINDAJE CONTABLE EXPERTO: Si el pagador fue el ayudante y la fecha es anterior a hoy,
-      // esos valores YA fueron liquidados y pagados en ruta por el ayudante ese día histórico.
-      // Por ende, NO se crea un nuevo gasto deducible al socio para evitar duplicar el cobro.
+      // se sincroniza como PAGADO (saldo $0, [HISTÓRICO RUTA LIQUIDADO]) para respaldar el historial técnico
+      // en la nube entre dispositivos sin descontar hoy ni duplicar al socio (isDirectOwnerExpense lo excluye).
       const esFechaAnteriorAyudante = comboPagador === 'AYUDANTE' && fechaEfectiva < today;
+      const apiLubStatus = esFechaAnteriorAyudante ? 'PAGADO' : expenseStatus;
+      const apiLubPaid = esFechaAnteriorAyudante ? valorFactura : paidAmount;
+      const apiLubPending = esFechaAnteriorAyudante ? 0 : pendingBalance;
+      const apiLubMethod = esFechaAnteriorAyudante ? 'EFECTIVO' : paymentMethod;
+      const descBase = valorFactura > 0
+        ? `Servicio Rápido Lubricadora [${itemsSeleccionados.map(i => i.nombre).join(', ')}] [${codigosComboRapido.join(', ')}] (Km ${kmEfectivoServicio.toLocaleString()})`
+        : `Servicio Rápido Lubricadora [${itemsSeleccionados.map(i => i.nombre).join(', ')}] [${codigosComboRapido.join(', ')}] (Km ${kmEfectivoServicio.toLocaleString()}) - Mantenimiento sin costo / Garantía`;
+      const descServicio = comboPagador === 'AYUDANTE'
+        ? `${esFechaAnteriorAyudante ? `[HISTÓRICO RUTA LIQUIDADO ${fechaEfectiva}] ` : '[RUTA-AYUDANTE] '}${descBase}`
+        : descBase;
 
-      if (!esFechaAnteriorAyudante) {
-        const descBase = valorFactura > 0 
-          ? `Servicio Rápido Lubricadora [${itemsSeleccionados.map(i => i.nombre).join(', ')}]`
-          : `Servicio Rápido Lubricadora [${itemsSeleccionados.map(i => i.nombre).join(', ')}] - Mantenimiento sin costo / Garantía`;
-        const descServicio = comboPagador === 'AYUDANTE' ? `[RUTA-AYUDANTE] ${descBase}` : descBase;
-
-        saveOwnerExpenseToApi({
-          id: expenseId,
-          busId: activeBusId,
-          category: 'ACEITES_FILTROS',
-          description: descServicio,
-          provider: tallerStr,
-          totalAmount: valorFactura,
-          paidAmount,
-          pendingBalance,
-          paymentMethod,
-          comprobanteRef: comboFacturaNum.trim() ? `Fac: ${comboFacturaNum.trim()}` : undefined,
-          status: expenseStatus,
-          expenseDate: fechaEfectiva,
-          abonos: abonosList,
-          origenPago: comboPagador === 'AYUDANTE' ? 'AYUDANTE_RUTA' : 'SOCIO_DIRECTO',
-          descontadoEnRuta: comboPagador === 'AYUDANTE',
-          createdAt: new Date().toISOString(),
-        }).then(res => {
-          if (res.syncedToCloud) {
-            toast({
-              title: '☁️ Sincronizado en Base de Datos Central',
-              description: 'El cambio de lubricadora y filtros ha sido guardado exitosamente en la nube de RutaGo.',
-            });
-          } else {
-            toast({
-              title: '📡 Guardado Local (Sin Conexión)',
-              description: 'Sin internet al asentar. La información está segura en el teléfono y se sincronizará a la base de datos automáticamente al recuperar la señal.',
-            });
-          }
-        }).catch(() => {
+      await saveOwnerExpenseToApi({
+        id: expenseId,
+        busId: activeBusId,
+        category: 'ACEITES_FILTROS',
+        description: descServicio,
+        provider: tallerStr,
+        totalAmount: valorFactura,
+        paidAmount: apiLubPaid,
+        pendingBalance: apiLubPending,
+        paymentMethod: apiLubMethod,
+        comprobanteRef: comboFacturaNum.trim() ? `Fac: ${comboFacturaNum.trim()}` : undefined,
+        status: apiLubStatus,
+        expenseDate: fechaEfectiva,
+        abonos: abonosList,
+        origenPago: comboPagador === 'AYUDANTE' ? 'AYUDANTE_RUTA' : 'SOCIO_DIRECTO',
+        descontadoEnRuta: comboPagador === 'AYUDANTE',
+        createdAt: new Date().toISOString(),
+      }).then(res => {
+        if (res.syncedToCloud) {
+          toast({
+            title: '☁️ Sincronizado en Base de Datos Central',
+            description: esFechaAnteriorAyudante
+              ? 'Histórico de lubricadora respaldado en la nube con saldo $0 (sin deuda para el socio).'
+              : 'El cambio de lubricadora y filtros ha sido guardado exitosamente en la nube de RutaGo.',
+          });
+        } else {
           toast({
             title: '📡 Guardado Local (Sin Conexión)',
-            description: 'Guardado localmente. Se sincronizará a la base de datos central cuando haya conexión estable.',
+            description: 'Sin internet al asentar. La información está segura en el teléfono y se sincronizará a la base de datos automáticamente al recuperar la señal.',
           });
+        }
+      }).catch(() => {
+        toast({
+          title: '📡 Guardado Local (Sin Conexión)',
+          description: 'Guardado localmente. Se sincronizará a la base de datos central cuando haya conexión estable.',
         });
-      }
+      });
     } catch (err) {
       console.error('Error registrando servicio de lubricadora:', err);
     }
@@ -1735,7 +1797,23 @@ export function ChoferMantenimientoWidget({
       const apiStatus = esFechaAnteriorAyudante ? 'PAGADO' : expenseStatus;
       const apiPaid = esFechaAnteriorAyudante ? costoNum : paidAmount;
       const apiPending = esFechaAnteriorAyudante ? 0 : pendingBalance;
-      const apiMethod = esFechaAnteriorAyudante ? 'EFECTIVO' : 'EFECTIVO';
+      const apiMethod = esFechaAnteriorAyudante ? 'EFECTIVO' : paymentMethod;
+
+      const textoCategoria = (
+        descTrim + ' ' + arregloPiezas.map((pz) => pz.descripcion).join(' ')
+      ).toLowerCase();
+      let categoriaArreglo: 'LLANTAS' | 'FRENOS_RODAJE' | 'ACEITES_FILTROS' | 'ELECTRICO' | 'MOTOR_CAJA_CORONA' | 'OTROS' = 'OTROS';
+      if (/llanta|neum[aá]tic|reencauche|parchada|vulcaniz|alineaci/.test(textoCategoria)) {
+        categoriaArreglo = 'LLANTAS';
+      } else if (/zapata|freno|tambor|bocina|muelle|enlainar|rache/.test(textoCategoria)) {
+        categoriaArreglo = 'FRENOS_RODAJE';
+      } else if (/aceite|filtro|lubricador|trampa/.test(textoCategoria)) {
+        categoriaArreglo = 'ACEITES_FILTROS';
+      } else if (/foco|fusible|bater[ií]a|alternador|arrancador|el[eé]ctric|terminal/.test(textoCategoria)) {
+        categoriaArreglo = 'ELECTRICO';
+      } else if (/caja|corona|embrague|motor|turbo|escape|cruceta|selector|termostato|radiador/.test(textoCategoria)) {
+        categoriaArreglo = 'MOTOR_CAJA_CORONA';
+      }
 
       const descContable = costoNum > 0
         ? `${esFechaAnteriorAyudante ? `[HISTÓRICO RUTA LIQUIDADO ${fechaFinal}] ` : ''}Novedad / Arreglo: ${descTrim} (Km ${kmNum.toLocaleString()}) - ${tallerFinal}`
@@ -1744,7 +1822,7 @@ export function ChoferMantenimientoWidget({
       await saveOwnerExpenseToApi({
         id: expenseId,
         busId: activeBusId,
-        category: 'OTROS',
+        category: categoriaArreglo,
         totalAmount: costoNum,
         paidAmount: apiPaid,
         pendingBalance: apiPending,

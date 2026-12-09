@@ -11,6 +11,7 @@ import {
   getDeletedExpenseIds,
 } from './owner-expenses-storage';
 import type { PiezaRepuestoItem } from '../types/expenses';
+import { extractMaintenanceCodesFromText, extractServiceOdometerFromText } from './mantenimiento-estaciones';
 
 export type ParadaPagador = 'AYUDANTE' | 'SOCIO' | 'CHOFER';
 export type SocioModalidadPago = 'TRANSFERENCIA_TOTAL' | 'TRANSFERENCIA_PARCIAL' | 'CREDITO_FIADO';
@@ -72,6 +73,27 @@ export interface ResultadoDurabilidadRepuesto {
  * Calcula automáticamente la vida útil y duración transcurrida (Delta Km y Días)
  * entre el servicio actual y la última intervención previa sobre el mismo componente o sistema.
  */
+type DominioMecanico = 'LLANTAS' | 'FRENOS' | 'ACEITES_FILTROS' | 'ELECTRICO' | 'MOTOR_CAJA' | 'GENERAL';
+
+function detectarDominioMecanico(textoLower: string): DominioMecanico {
+  if (/llanta|neum[aá]tic|reencauche|parchada|vulcaniz|alineaci/.test(textoLower)) {
+    return 'LLANTAS';
+  }
+  if (/zapata|tambor|enlainar|rache|freno|bocina/.test(textoLower)) {
+    return 'FRENOS';
+  }
+  if (/aceite|filtro|trampa|lubricador|valvulina|engrase/.test(textoLower)) {
+    return 'ACEITES_FILTROS';
+  }
+  if (/bater[ií]a|alternador|arrancador|foco|fusible|el[eé]ctric|terminal|aire acondicionado/.test(textoLower)) {
+    return 'ELECTRICO';
+  }
+  if (/selector|embrague|caja|corona|motor|turbo|escape|cruceta|muelle|biela|bancada|termostato|radiador/.test(textoLower)) {
+    return 'MOTOR_CAJA';
+  }
+  return 'GENERAL';
+}
+
 export function calcularDurabilidadRepuesto(
   busId: string,
   componenteODescripcion: string,
@@ -83,16 +105,56 @@ export function calcularDurabilidadRepuesto(
   }
   const paradas = getParadasPagoByBus(busId);
   const descLower = componenteODescripcion.toLowerCase().trim();
-  
-  // Extraer palabras clave relevantes (filtrando palabras comunes)
-  const stopwords = new Set(['lado', 'para', 'costado', 'cambio', 'arreglo', 'nuevo', 'bocines', 'revisión', 'taller', 'buje']);
+  const dominioActual = detectarDominioMecanico(descLower);
+
+  // Extraer palabras clave relevantes (filtrando palabras comunes y de ubicación genérica)
+  const stopwords = new Set([
+    'lado',
+    'para',
+    'costado',
+    'cambio',
+    'arreglo',
+    'nuevo',
+    'nueva',
+    'usado',
+    'usada',
+    'bocines',
+    'revisión',
+    'revision',
+    'taller',
+    'buje',
+    'compra',
+    'parte',
+    'posterior',
+    'posteriores',
+    'delantero',
+    'delanteros',
+    'delantera',
+    'trasero',
+    'traseros',
+    'trasera',
+    'izquierdo',
+    'izquierda',
+    'derecho',
+    'derecha',
+    'emergencia',
+    'china',
+    'nacional',
+    'original',
+    'alterno',
+    'alternativo',
+    'repuesto',
+    'pieza',
+    'servicio',
+    'mantenimiento',
+  ]);
   const keywords = descLower
-    .split(/[\s,+/_\-()]+/)
+    .split(/[\s,+/_()-]+/)
     .filter((k) => k.length > 3 && !stopwords.has(k));
 
   const fechaActMs = new Date(fechaActual).getTime();
 
-  // Buscar servicios previos válidos con odómetro menor
+  // Buscar servicios previos válidos con odómetro menor y dominio compatible
   const paradasPrevias = paradas
     .filter((p) => {
       if (p.estado === 'ANULADO') return false;
@@ -110,6 +172,11 @@ export function calcularDurabilidadRepuesto(
         ' ' +
         (p.piezasRepuesto?.map((pz) => pz.descripcion).join(' ') || '')
       ).toLowerCase();
+
+      const dominioPrev = detectarDominioMecanico(pDesc);
+      if (dominioActual !== 'GENERAL' && dominioPrev !== 'GENERAL' && dominioActual !== dominioPrev) {
+        return false;
+      }
 
       if (pDesc.includes(descLower)) return true;
       if (keywords.length > 0 && keywords.some((k) => pDesc.includes(k))) return true;
@@ -403,21 +470,10 @@ export function syncRetroactiveParadasFromExpenses(busId?: string): number {
         estacionNombre = 'Lubricadora (Combo)';
       }
 
-      // Deducir Odómetro: buscar primero odómetro de servicio específico, luego general
-      let odoKm = 0;
+      // Deducir Odómetro y códigos técnicos reales desde descripción/notas
       const textoBuscarKm = `${exp.notes || ''} ${exp.description || ''} ${exp.comprobanteRef || ''}`;
-      const matchServicio = textoBuscarKm.match(/od[óo]metro(?:\s+servicio)?[:\s]*(\d{1,3}(?:[.,]\d{3})+|\d{5,7})/i);
-      if (matchServicio && matchServicio[1]) {
-        const num = parseInt(matchServicio[1].replace(/[.,]/g, ''), 10);
-        if (num > 1000) odoKm = num;
-      }
-      if (!odoKm) {
-        const matchGen = textoBuscarKm.match(/(?:km|tac[óo]metro)?[:\s]*(\d{1,3}(?:[.,]\d{3})+|\d{5,7})\s*(?:km|kms)?/i);
-        if (matchGen && matchGen[1]) {
-          const num = parseInt(matchGen[1].replace(/[.,]/g, ''), 10);
-          if (num > 1000) odoKm = num;
-        }
-      }
+      const codigosMantenimiento = extractMaintenanceCodesFromText(textoBuscarKm);
+      let odoKm = extractServiceOdometerFromText(textoBuscarKm);
       if (!odoKm || isNaN(odoKm)) {
         try {
           const rawOdo = localStorage.getItem(`rg_last_km_${exp.busId || 'BUS-01'}`);
@@ -473,6 +529,8 @@ export function syncRetroactiveParadasFromExpenses(busId?: string): number {
           ? exp.comprobanteRef.replace(/^(?:Fac|Nota|Ticket):\s*/i, '').trim()
           : undefined,
         odometroKm: odoKm || 0,
+        odometroServicio: odoKm || undefined,
+        codigosMantenimiento: codigosMantenimiento.length > 0 ? codigosMantenimiento : undefined,
         costoTotal: total,
         pagador,
         montoCubiertoAyudante: pagador === 'AYUDANTE' ? pagado : 0,

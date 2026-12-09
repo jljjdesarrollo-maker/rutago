@@ -6,6 +6,14 @@ import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
+export interface EstadoMantenimientoItem {
+  ultimoKm: number;
+  fechaUltimo: string;
+  tallerMecanico?: string;
+  costoEstimado?: number;
+  updatedAt?: string;
+}
+
 export interface BusMantenimientoConfig {
   busId: string;
   moduloActivo: boolean;
@@ -14,10 +22,48 @@ export interface BusMantenimientoConfig {
   intervalosPersonalizados?: Record<string, number>;
   combosPersonalizados?: Record<string, any>;
   catalogoPersonalizado?: any[];
+  estadoItems?: Record<string, EstadoMantenimientoItem>;
   decisionTomada: boolean;
   fechaDecision: string;
   origenDispositivo?: string;
   updatedAt: string;
+}
+
+function mergeEstadoItemsServer(
+  prevMap: Record<string, EstadoMantenimientoItem> | undefined,
+  incomingMap: Record<string, any> | undefined,
+  forceOverwrite = false
+): Record<string, EstadoMantenimientoItem> {
+  const result: Record<string, EstadoMantenimientoItem> = { ...(prevMap || {}) };
+  if (!incomingMap || typeof incomingMap !== "object") return result;
+
+  for (const [codigo, rawVal] of Object.entries(incomingMap)) {
+    if (!codigo || !rawVal || typeof rawVal !== "object") continue;
+    const km = Number((rawVal as any).ultimoKm);
+    if (!Number.isFinite(km) || km <= 0) continue;
+    const fecha = typeof (rawVal as any).fechaUltimo === "string" ? (rawVal as any).fechaUltimo : "";
+    const prev = result[codigo];
+    const shouldReplace =
+      forceOverwrite ||
+      !prev ||
+      km > (Number(prev.ultimoKm) || 0) ||
+      (km === (Number(prev.ultimoKm) || 0) && fecha > (prev.fechaUltimo || ""));
+
+    if (shouldReplace) {
+      result[codigo] = {
+        ultimoKm: Math.round(km),
+        fechaUltimo: fecha || prev?.fechaUltimo || "",
+        tallerMecanico: typeof (rawVal as any).tallerMecanico === "string"
+          ? (rawVal as any).tallerMecanico
+          : prev?.tallerMecanico,
+        costoEstimado: typeof (rawVal as any).costoEstimado === "number"
+          ? (rawVal as any).costoEstimado
+          : prev?.costoEstimado,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
+  return result;
 }
 
 // Ruta empaquetada (solo lectura en producción serverless)
@@ -261,6 +307,8 @@ export async function PUT(req: NextRequest) {
       comboActualizado,
       comboEliminadoEstacionId,
       catalogoPersonalizado,
+      estadoItems,
+      estadoItemsForceOverwrite,
       decisionTomada,
       fechaDecision,
       origenDispositivo,
@@ -320,6 +368,9 @@ export async function PUT(req: NextRequest) {
       catalogoPersonalizado: Array.isArray(catalogoPersonalizado)
         ? catalogoPersonalizado
         : prev.catalogoPersonalizado,
+      estadoItems: estadoItems && typeof estadoItems === "object"
+        ? mergeEstadoItemsServer(prev.estadoItems, estadoItems, Boolean(estadoItemsForceOverwrite))
+        : prev.estadoItems,
       decisionTomada: typeof decisionTomada === "boolean" ? decisionTomada : true,
       fechaDecision: fechaDecision || prev.fechaDecision || new Date().toISOString().split("T")[0],
       origenDispositivo: origenDispositivo || prev.origenDispositivo || "Cliente Web / Móvil",

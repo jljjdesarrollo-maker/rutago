@@ -7164,7 +7164,7 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 
 * **Fecha:** 2026-12-09
 * **Versión:** `v3.61.90`
-* **Estado:** 🟡 **PROPUESTA APROBADA — PENDIENTE DE IMPLEMENTACIÓN**
+* **Estado:** 🟢 **IMPLEMENTADO, CERTIFICADO EN PRUEBAS UNITARIAS Y LINT, Y DESPLEGADO**
 * **Contexto y Causas Raíz Auditadas (PC vs Celular y Arreglo Rápido):**
   1. **Desfase de semáforos y filtros vencidos entre PC y Celular:**
      - Al registrar servicios en `ChoferMantenimientoWidget.tsx` (ej. Lubricadora del `2026-11-30` a `915.975 km` con Aceite + 3 Filtros, o Estaciones como `Frenos, Rodaje y Suspensión` del `2026-12-01` a `916.315 km`), los contadores individuales (`rg_mantenimientos_v2_${busId}`) solo se guardaban en el `localStorage` del equipo emisor y `OwnerExpense` en PostgreSQL no conservaba `odometroServicio` ni `codigosMantenimiento`.
@@ -7184,7 +7184,7 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   4. **Gobernanza Jerárquica de 33 Ítems y Aislamiento Multi-Tenant:** Respeto total a `CATALOGO_MAESTRO_HINO_AK`, desdoblamiento `IZQ/DER` de zapatas y aislamiento por `busId`.
   5. **Protocolo de Seguridad y Continuidad:** Cero tokens PAT en código o configuración Git; documentación continua en `REGISTRO_MAESTRO.md`.
 
-* **Cambios Planificados (`v3.61.90`):**
+* **Cambios Ejecutados (`v3.61.90`):**
   1. **`src/app/api/config/mantenimiento/route.ts` y `src/lib/mantenimiento-estaciones.ts`:**
      - Extender `BusMantenimientoConfig` con `estadoItems?: Record<string, { ultimoKm: number; fechaUltimo: string; tallerMecanico?: string; costoEstimado?: number }>`.
      - Fusión monotónica en `syncMantenimientoConfigConServidor` (prevalece el mayor `ultimoKm`, o `fechaUltimo` más reciente a igualdad de km) y helper `pushEstadoItemsAlServidor` / `mergeEstadoItemsMonotonic`.
@@ -7194,10 +7194,14 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
      - En `calcularDurabilidadRepuesto`: ampliar `stopwords` (`compra`, `parte`, `posterior`, `posteriores`, `delantero`, `delanteros`, `trasero`, `traseros`, `izquierdo`, `derecho`, `usada`, `usado`, `emergencia`, `china`, `nacional`, `original`, `alterno`, `repuesto`, `pieza`) y aplicar aislamiento estricto por dominio mecánico (`LLANTAS`, `FRENOS`, `ACEITES_FILTROS`, `ELECTRICO`, `MOTOR_CAJA`).
   3. **`src/lib/mantenimiento-sync.ts`:**
      - Empujar los `estadoItems` locales pendientes durante `syncMantenimientoBidireccional` y garantizar reconstrucción + reconciliación completa de semáforos tras descargar `OwnerExpense` y `BusMantenimientoConfig`.
-  4. **`src/components/transport/ChoferMantenimientoWidget.tsx` y `src/components/transport/MantenimientoScreen.tsx`:**
+  4. **`src/components/transport/ChoferMantenimientoWidget.tsx`, `src/components/transport/MantenimientoScreen.tsx` y `src/components/transport/mantenimiento/MantenimientoEstacionesModal.tsx`:**
      - Estandarizar `(Km X)` y `[MNT-...]` en la descripción enviada a `saveOwnerExpenseToApi` desde Lubricadora, Estaciones, `Calibrar $0` y Socio; habilitar respaldo neutro en Lubricadora cuando `esFechaAnteriorAyudante === true`.
      - Inferir categoría contable oficial (`LLANTAS`, `FRENOS_RODAJE`, `ACEITES_FILTROS`, `ELECTRICO`, `MOTOR_CAJA_CORONA`, `OTROS`) en `handleGuardarArregloRapido` y corregir `apiMethod` para respetar `paymentMethod`.
-     - Refrescar `items` y `historialParadas` al terminar `initTimer` en `ChoferMantenimientoWidget`, suscribirlo a `rg_mantenimientos_auto_reconciliados`, y ejecutar `syncMantenimientoBidireccional(activeBusId)` al abrir `MantenimientoScreen`.
+     - Refrescar `items` y `historialParadas` al terminar `initTimer` en `ChoferMantenimientoWidget`, suscribirlo a `rg_mantenimientos_auto_reconciliados`, ejecutar `syncMantenimientoBidireccional(activeBusId)` al abrir `MantenimientoScreen`, y emitir `pushEstadoItemsAlServidor` + códigos completos `[MNT-...]` `(Km ...)` sin truncado `.slice(0, 3)` desde `MantenimientoEstacionesModal.tsx`.
   5. **`tests/mantenimiento-sync-reconciliacion.test.ts`, `package.json` y `src/components/transport/HomeScreenVT.tsx`:**
      - Nueva suite unitaria certificando reconstrucción de los 3 filtros + aceite con `Km` y `[MNT-*]`, fusión monotónica multi-dispositivo, no-cruce de durabilidad llantas vs frenos, inferencia de categoría `LLANTAS` y cumplimiento estricto de `isDirectOwnerExpense`.
      - Incremento de versión a `v3.61.90` y respaldo en `download/RutaGo_Contexto_Maestro_v3.61.90.md`.
+* **Certificación Técnica (`v3.61.90`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **312 de 312 pruebas aprobadas al 100%** (0 fallos, 1,992 aserciones en 46 archivos), incluyendo las 7 pruebas nuevas en `tests/mantenimiento-sync-reconciliacion.test.ts` (reconstrucción de Lubricadora + 3 filtros con `Km` y `[MNT-*]`, aislamiento `IZQ/DER` en frenos/bocinas, fusión monotónica de `estadoItems`, `syncMantenimientoBidireccional` en móvil limpio, no-cruce de durabilidad llantas vs frenos, exclusión contable en `isDirectOwnerExpense`, e inferencia de categoría `LLANTAS` + `paymentMethod`).
+  - **ESLint & TypeScript:** `eslint` limpio (0 errores/warnings) en los 8 archivos intervenidos/creados de `src/` y `tests/` y cero errores TypeScript nuevos en el código implementado.
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.90.md`.

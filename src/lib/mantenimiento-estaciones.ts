@@ -82,6 +82,203 @@ const STORAGE_PREFIX_MODULO = 'rg_mantenimiento_modulo_activo_';
 const STORAGE_PREFIX_DECISION = 'rg_mantenimiento_decision_';
 export const STORAGE_PREFIX_COMBO_UNIDAD = 'rg_combo_estacion_v1_';
 export const STORAGE_PREFIX_INTERVALOS = 'rg_bus_intervalos_override_';
+export const STORAGE_PREFIX_ESTADO = 'rg_mantenimientos_estado_v1_';
+
+export interface EstadoMantenimientoItem {
+  ultimoKm: number;
+  fechaUltimo: string;
+  tallerMecanico?: string;
+  costoEstimado?: number;
+  updatedAt?: string;
+}
+
+export function extractMaintenanceCodesFromText(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(/MNT-[A-Z0-9-]+/gi) || [];
+  return Array.from(new Set(matches.map((m) => m.toUpperCase())));
+}
+
+export function extractServiceOdometerFromText(text: string): number {
+  if (!text) return 0;
+  const parseNum = (raw: string): number => {
+    const clean = raw.replace(/[.,]/g, '');
+    const n = parseInt(clean, 10);
+    return Number.isFinite(n) && n >= 10000 ? n : 0;
+  };
+  const matchServicio = text.match(/od[óo]metro(?:\s+servicio)?[:\s]*(\d{1,3}(?:[.,]\d{3})+|\d{5,7})/i);
+  if (matchServicio?.[1]) {
+    const n = parseNum(matchServicio[1]);
+    if (n > 0) return n;
+  }
+  const matchPrefixKm =
+    text.match(/\(\s*km\s*[:\s]*(\d{1,3}(?:[.,]\d{3})+|\d{5,7})\s*\)/i) ||
+    text.match(/\b(?:km|tac[óo]metro)[:\s]+(\d{1,3}(?:[.,]\d{3})+|\d{5,7})\b/i);
+  if (matchPrefixKm?.[1]) {
+    const n = parseNum(matchPrefixKm[1]);
+    if (n > 0) return n;
+  }
+  const matchSuffixKm = text.match(/\b(\d{1,3}(?:[.,]\d{3})+|\d{5,7})\s*km\b/i);
+  if (matchSuffixKm?.[1]) {
+    const n = parseNum(matchSuffixKm[1]);
+    if (n > 0) return n;
+  }
+  return 0;
+}
+
+export function mergeEstadoItemsMap(
+  baseMap: Record<string, EstadoMantenimientoItem>,
+  incomingMap: Record<string, EstadoMantenimientoItem>,
+  forceOverwrite = false
+): { merged: Record<string, EstadoMantenimientoItem>; changed: boolean } {
+  const merged: Record<string, EstadoMantenimientoItem> = { ...(baseMap || {}) };
+  let changed = false;
+  if (!incomingMap || typeof incomingMap !== 'object') {
+    return { merged, changed: false };
+  }
+  for (const [codigo, inc] of Object.entries(incomingMap)) {
+    if (!codigo || !inc || typeof inc !== 'object') continue;
+    const km = Number(inc.ultimoKm);
+    if (!Number.isFinite(km) || km <= 0) continue;
+    const fecha = typeof inc.fechaUltimo === 'string' ? inc.fechaUltimo : '';
+    const prev = merged[codigo];
+    const shouldReplace =
+      forceOverwrite ||
+      !prev ||
+      km > (Number(prev.ultimoKm) || 0) ||
+      (km === (Number(prev.ultimoKm) || 0) && fecha > (prev.fechaUltimo || ''));
+    if (shouldReplace) {
+      merged[codigo] = {
+        ultimoKm: Math.round(km),
+        fechaUltimo: fecha || prev?.fechaUltimo || '',
+        tallerMecanico: inc.tallerMecanico ?? prev?.tallerMecanico,
+        costoEstimado: typeof inc.costoEstimado === 'number' ? inc.costoEstimado : prev?.costoEstimado,
+        updatedAt: inc.updatedAt || new Date().toISOString(),
+      };
+      changed = true;
+    }
+  }
+  return { merged, changed };
+}
+
+export function getBusEstadoItemsLocal(busId: string): Record<string, EstadoMantenimientoItem> {
+  if (typeof window === 'undefined' || !busId) return {};
+  const result: Record<string, EstadoMantenimientoItem> = {};
+  try {
+    const rawEstado = localStorage.getItem(`${STORAGE_PREFIX_ESTADO}${busId}`);
+    if (rawEstado) {
+      const parsed = JSON.parse(rawEstado);
+      if (parsed && typeof parsed === 'object') {
+        Object.assign(result, parsed);
+      }
+    }
+  } catch {}
+  try {
+    const rawItems = localStorage.getItem(`rg_mantenimientos_v2_${busId}`);
+    if (rawItems) {
+      const list = JSON.parse(rawItems);
+      if (Array.isArray(list)) {
+        const fromList: Record<string, EstadoMantenimientoItem> = {};
+        for (const it of list) {
+          if (it?.codigo && typeof it.ultimoKm === 'number' && it.ultimoKm > 0) {
+            fromList[it.codigo] = {
+              ultimoKm: Math.round(it.ultimoKm),
+              fechaUltimo: it.fechaUltimo || '',
+              tallerMecanico: it.tallerMecanico || undefined,
+              costoEstimado: typeof it.costoEstimado === 'number' ? it.costoEstimado : undefined,
+            };
+          }
+        }
+        const { merged } = mergeEstadoItemsMap(result, fromList, false);
+        return merged;
+      }
+    }
+  } catch {}
+  return result;
+}
+
+export function saveBusEstadoItemsLocal(
+  busId: string,
+  updates: Record<string, EstadoMantenimientoItem>,
+  forceOverwrite = false
+): Record<string, EstadoMantenimientoItem> {
+  if (typeof window === 'undefined' || !busId) return {};
+  const current = getBusEstadoItemsLocal(busId);
+  const { merged, changed } = mergeEstadoItemsMap(current, updates, forceOverwrite);
+  try {
+    localStorage.setItem(`${STORAGE_PREFIX_ESTADO}${busId}`, JSON.stringify(merged));
+    const rawItems = localStorage.getItem(`rg_mantenimientos_v2_${busId}`);
+    if (rawItems) {
+      const list = JSON.parse(rawItems);
+      if (Array.isArray(list)) {
+        let listChanged = false;
+        const updatedList = list.map((it: any) => {
+          const st = it?.codigo ? merged[it.codigo] : undefined;
+          if (!st) return it;
+          const isBetter =
+            forceOverwrite
+              ? Boolean(updates[it.codigo]) && (it.ultimoKm !== st.ultimoKm || it.fechaUltimo !== st.fechaUltimo)
+              : st.ultimoKm > (Number(it.ultimoKm) || 0) ||
+                (st.ultimoKm === (Number(it.ultimoKm) || 0) && (st.fechaUltimo || '') > (it.fechaUltimo || ''));
+          if (isBetter) {
+            listChanged = true;
+            return {
+              ...it,
+              ultimoKm: st.ultimoKm,
+              fechaUltimo: st.fechaUltimo || it.fechaUltimo,
+              tallerMecanico: st.tallerMecanico ?? it.tallerMecanico,
+              costoEstimado: typeof st.costoEstimado === 'number' ? st.costoEstimado : it.costoEstimado,
+            };
+          }
+          return it;
+        });
+        if (listChanged) {
+          localStorage.setItem(`rg_mantenimientos_v2_${busId}`, JSON.stringify(updatedList));
+        }
+      }
+    }
+    if (changed) {
+      window.dispatchEvent(new CustomEvent('rg_mantenimiento_config_sync', { detail: { busId } }));
+    }
+  } catch (err) {
+    console.warn('Error al guardar estadoItems local:', err);
+  }
+  return merged;
+}
+
+export async function pushEstadoItemsAlServidor(
+  busId: string,
+  updates: Record<string, EstadoMantenimientoItem>,
+  forceOverwrite = false
+): Promise<boolean> {
+  if (!busId || !updates || Object.keys(updates).length === 0) return false;
+  if (typeof window !== 'undefined') {
+    saveBusEstadoItemsLocal(busId, updates, forceOverwrite);
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
+  try {
+    const origen =
+      typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile')
+        ? 'Dispositivo Móvil'
+        : 'Computadora / PC';
+    const res = await fetch('/api/config/mantenimiento', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        busId,
+        estadoItems: updates,
+        estadoItemsForceOverwrite: forceOverwrite,
+        origenDispositivo: origen,
+        fechaDecision: new Date().toISOString().split('T')[0],
+      }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('Aviso: Persistencia de estadoItems en servidor diferida:', err);
+    return false;
+  }
+}
 
 // Control de concurrencia y deduplicacion para evitar tormenta de peticiones
 const inFlightSyncs = new Map<string, Promise<any>>();
@@ -170,6 +367,32 @@ export async function syncMantenimientoConfigConServidor(busId: string, force = 
               })
             );
           }
+        }
+        // Hidratar y fusionar monotónicamente contadores de mantenimiento entre dispositivos
+        const serverEstado = data.estadoItems && typeof data.estadoItems === 'object' ? data.estadoItems : {};
+        if (Object.keys(serverEstado).length > 0) {
+          saveBusEstadoItemsLocal(busId, serverEstado, false);
+        }
+        const localEstado = getBusEstadoItemsLocal(busId);
+        const deltasParaSubir: Record<string, EstadoMantenimientoItem> = {};
+        for (const [cod, loc] of Object.entries(localEstado)) {
+          if (!loc || !loc.ultimoKm || loc.ultimoKm <= 0) continue;
+          const esDefaultFabrica =
+            (busId === 'BUS-01' || busId === '01') &&
+            loc.fechaUltimo === '2026-09-19' &&
+            (loc.ultimoKm === 893100 || loc.ultimoKm === 893085);
+          if (esDefaultFabrica && !serverEstado[cod]) continue;
+          const srv = serverEstado[cod];
+          if (
+            !srv ||
+            loc.ultimoKm > (Number(srv.ultimoKm) || 0) ||
+            (loc.ultimoKm === (Number(srv.ultimoKm) || 0) && (loc.fechaUltimo || '') > (srv.fechaUltimo || ''))
+          ) {
+            deltasParaSubir[cod] = loc;
+          }
+        }
+        if (Object.keys(deltasParaSubir).length > 0 && typeof navigator !== 'undefined' && navigator.onLine) {
+          pushEstadoItemsAlServidor(busId, deltasParaSubir, false).catch(() => {});
         }
         window.dispatchEvent(new CustomEvent('rg_mantenimiento_config_sync', { detail: data }));
         return data;
@@ -1457,6 +1680,114 @@ export function saveBusIntervaloOverride(busId: string, codigo: string, interval
  *   lo calibra a un desgaste saludable de fábrica (20% transcurrido, 80% vida útil restante).
  * - Persiste en rg_mantenimientos_v2_${busId} de forma transparente sin interacción del usuario.
  */
+function matchCodigoPorDescripcion(
+  codigo: string | undefined,
+  textoRaw: string,
+  codigosEnTexto: string[]
+): boolean {
+  if (!codigo) return false;
+  if (codigosEnTexto.includes(codigo)) return true;
+
+  const d = textoRaw.toLowerCase();
+  switch (codigo) {
+    case 'MNT-ACEITE-MOT':
+      return (
+        ((d.includes('aceite') && d.includes('motor')) ||
+          (d.includes('aceite') && !d.includes('caja') && !d.includes('corona') && !d.includes('filtro')) ||
+          (d.includes('lubricadora') && !d.includes('filtro')))
+      );
+    case 'MNT-FILT-ACEITE':
+      return d.includes('filtro de aceite') || (d.includes('filtro') && d.includes('aceite'));
+    case 'MNT-FILT-TRAMPA':
+      return d.includes('trampa') || d.includes('separador');
+    case 'MNT-FILT-DIESEL-SEC':
+      return (
+        d.includes('combustible secundario') ||
+        (d.includes('filtro') && (d.includes('combustible') || d.includes('diésel') || d.includes('diesel')) && !d.includes('trampa'))
+      );
+    case 'MNT-SOPLADO-AIRE':
+      return d.includes('soplado') && d.includes('aire');
+    case 'MNT-LAVADO-MALLA-PASILLO':
+      return d.includes('malla') && d.includes('pasillo');
+    case 'MNT-FILT-AIRE-SEC':
+      return d.includes('aire pequeño') || d.includes('aire secundario') || (d.includes('filtro') && d.includes('aire') && d.includes('secundario'));
+    case 'MNT-FILT-AIRE-GRANDE':
+      return d.includes('aire grande') || d.includes('aire primario') || d.includes('admisión principal');
+    case 'MNT-MANGUERAS-ADMISION':
+      return d.includes('manguera') && (d.includes('admisión') || d.includes('admision') || d.includes('turbo'));
+    case 'MNT-ENGRASE-CHASIS':
+      return d.includes('engrase de chasis') || (d.includes('engrase') && !d.includes('bocina'));
+    case 'MNT-RACHES-FRENO':
+      return d.includes('rache') || d.includes('calibración de frenos');
+    case 'MNT-ZAPATAS-DEL-IZQ':
+      if (codigosEnTexto.includes('MNT-ZAPATAS-DEL')) return true;
+      return (
+        (d.includes('zapata') || d.includes('tambor') || d.includes('enlainar')) &&
+        d.includes('delanter') &&
+        (d.includes('izquierd') || d.includes('izq') || (!d.includes('derech') && !d.includes('der ')))
+      );
+    case 'MNT-ZAPATAS-DEL-DER':
+      if (codigosEnTexto.includes('MNT-ZAPATAS-DEL')) return true;
+      return (
+        (d.includes('zapata') || d.includes('tambor') || d.includes('enlainar')) &&
+        d.includes('delanter') &&
+        (d.includes('derech') || (!d.includes('izquierd') && !d.includes('izq')))
+      );
+    case 'MNT-ZAPATAS-POST-IZQ':
+      if (codigosEnTexto.includes('MNT-ZAPATAS-POST')) return true;
+      return (
+        (d.includes('zapata') || d.includes('tambor') || d.includes('enlainar')) &&
+        (d.includes('posterior') || d.includes('traser')) &&
+        (d.includes('izquierd') || d.includes('izq') || (!d.includes('derech') && !d.includes('der ')))
+      );
+    case 'MNT-ZAPATAS-POST-DER':
+      if (codigosEnTexto.includes('MNT-ZAPATAS-POST')) return true;
+      return (
+        (d.includes('zapata') || d.includes('tambor') || d.includes('enlainar')) &&
+        (d.includes('posterior') || d.includes('traser')) &&
+        (d.includes('derech') || (!d.includes('izquierd') && !d.includes('izq')))
+      );
+    case 'MNT-BOCINAS-DEL':
+      return d.includes('bocina') && d.includes('delanter');
+    case 'MNT-BOCINAS-POST':
+      return d.includes('bocina') && (d.includes('posterior') || d.includes('traser'));
+    case 'MNT-ACEITE-CAJA':
+      return (d.includes('aceite') || d.includes('valvulina')) && d.includes('caja');
+    case 'MNT-ACEITE-CORONA':
+      return (d.includes('aceite') || d.includes('valvulina')) && d.includes('corona');
+    case 'MNT-BRONCES-SINCRONIZADOS':
+      return d.includes('bronce') || d.includes('sincronizado') || d.includes('palillo');
+    case 'MNT-MNT-CAJA':
+      return d.includes('overhaul') || d.includes('reparación mayor de caja');
+    case 'MNT-EMBRAGUE':
+      return d.includes('embrague') || d.includes('disco de clutch') || d.includes('prensa');
+    case 'MNT-CALIBRACION-VALVULAS':
+      return d.includes('válvula') || d.includes('valvula') || d.includes('balancín');
+    case 'MNT-INYECTOR-BOMBA':
+      return d.includes('inyector');
+    case 'MNT-MNT-MOTOR':
+      return d.includes('overhaul de motor') || d.includes('reparación general de motor');
+    case 'MNT-AIRE-ACONDICIONADO':
+      return d.includes('aire acondicionado') || d.includes('a/c') || d.includes('clima') || d.includes('compresor') || d.includes('gas r134a');
+    case 'MNT-ROTACION-BATERIAS':
+      return d.includes('rotación') && d.includes('bater');
+    case 'MNT-ALTERNADOR-ARRANCADOR':
+      return d.includes('alternador') || d.includes('arrancador') || d.includes('carbones');
+    case 'MNT-REFRIGERANTE-RADIADOR':
+      return d.includes('refrigerante') || d.includes('radiador') || d.includes('coolant');
+    case 'MNT-ALINEACION-DIRECCION':
+      return d.includes('alineación') || d.includes('alineacion') || d.includes('convergencia');
+    case 'MNT-ROTACION-LLANTAS':
+      return d.includes('rotación') && d.includes('llanta');
+    case 'MNT-LLANTAS-DELANTERAS':
+      return d.includes('llanta') && d.includes('delanter');
+    case 'MNT-LLANTAS-POSTERIORES':
+      return d.includes('llanta') && (d.includes('posterior') || d.includes('traser'));
+    default:
+      return false;
+  }
+}
+
 export function reconciliarMantenimientosConHistorial(
   items: MantenimientoBusItem[],
   busId: string,
@@ -1468,7 +1799,11 @@ export function reconciliarMantenimientosConHistorial(
 
   const safeBusId = busId || 'BUS-01';
   const effectiveBaseKm = baseKm > 0 ? baseKm : 893485;
+  const kmMaxAceptable = effectiveBaseKm + 50000;
   let reparados = 0;
+
+  // 0. Leer mapa de estado sincronizado en la nube (SYS_CONFIG_MANTENIMIENTO)
+  const estadoNube = getBusEstadoItemsLocal(safeBusId);
 
   // 1. Obtener historial de paradas (incluye retroactivas armonizadas desde gastos)
   let paradas: any[] = [];
@@ -1477,7 +1812,7 @@ export function reconciliarMantenimientosConHistorial(
     if (rawParadas) {
       const allP = JSON.parse(rawParadas);
       if (Array.isArray(allP)) {
-        paradas = allP.filter((p: any) => !p.busId || p.busId === safeBusId);
+        paradas = allP.filter((p: any) => p.estado !== 'ANULADO' && (!p.busId || p.busId === safeBusId));
       }
     }
   } catch (err) {
@@ -1491,7 +1826,7 @@ export function reconciliarMantenimientosConHistorial(
     if (rawExpenses) {
       const allE = JSON.parse(rawExpenses);
       if (Array.isArray(allE)) {
-        expenses = allE.filter((e: any) => !e.busId || e.busId === safeBusId);
+        expenses = allE.filter((e: any) => e.status !== 'ANULADO' && (!e.busId || e.busId === safeBusId));
       }
     }
   } catch (err) {
@@ -1504,45 +1839,44 @@ export function reconciliarMantenimientosConHistorial(
     let nuevoCosto = item.costoEstimado || 0;
     let huboCambio = false;
 
+    // 0. Aplicar estado sincronizado de nube si es más reciente
+    const stCloud = item.codigo ? estadoNube[item.codigo] : undefined;
+    if (stCloud && stCloud.ultimoKm > 0 && stCloud.ultimoKm <= kmMaxAceptable) {
+      if (
+        nuevoUltimoKm === 0 ||
+        stCloud.ultimoKm > nuevoUltimoKm ||
+        (stCloud.ultimoKm === nuevoUltimoKm && (stCloud.fechaUltimo || '') > nuevaFecha)
+      ) {
+        nuevoUltimoKm = stCloud.ultimoKm;
+        if (stCloud.fechaUltimo) nuevaFecha = stCloud.fechaUltimo;
+        if (typeof stCloud.costoEstimado === 'number' && stCloud.costoEstimado > 0) nuevoCosto = stCloud.costoEstimado;
+        huboCambio = true;
+      }
+    }
+
     // A. Buscar en historial de paradas de taller
     for (const p of paradas) {
-      const codigos = Array.isArray(p.codigosMantenimiento) ? p.codigosMantenimiento : [];
-      const desc = `${p.estacionNombre || ''} ${p.tallerNombre || ''} ${p.notas || ''}`.toLowerCase();
+      const textoParada = `${p.estacionNombre || ''} ${p.detalleTrabajo || ''} ${Array.isArray(p.itemsRealizados) ? p.itemsRealizados.join(' ') : ''} ${p.taller || ''} ${p.tallerNombre || ''} ${p.notas || ''}`;
+      const codigosExplicitos = Array.isArray(p.codigosMantenimiento) ? p.codigosMantenimiento : [];
+      const codigosTexto = extractMaintenanceCodesFromText(textoParada);
+      const codigos = Array.from(new Set([...codigosExplicitos, ...codigosTexto]));
 
-      let coincide = codigos.includes(item.codigo);
-      if (!coincide) {
-        if (
-          item.codigo === 'MNT-AIRE-ACONDICIONADO' &&
-          (desc.includes('aire') || desc.includes('a/c') || desc.includes('clima') || desc.includes('compresor'))
-        ) {
-          coincide = true;
-        } else if (item.codigo === 'MNT-ACEITE-MOT' && (desc.includes('aceite') || desc.includes('lubricador'))) {
-          coincide = true;
-        } else if (item.codigo === 'MNT-ENGRASE-CHASIS' && desc.includes('engrase')) {
-          coincide = true;
-        } else if (
-          (item.codigo === 'MNT-ZAPATAS-DEL-IZQ' || item.codigo === 'MNT-ZAPATAS-DEL-DER') &&
-          (codigos.includes('MNT-ZAPATAS-DEL') || desc.includes('zapatas del') || desc.includes('tambor del'))
-        ) {
-          coincide = true;
-        } else if (
-          (item.codigo === 'MNT-ZAPATAS-POST-IZQ' || item.codigo === 'MNT-ZAPATAS-POST-DER') &&
-          (codigos.includes('MNT-ZAPATAS-POST') || desc.includes('zapatas post') || desc.includes('tambor post') || desc.includes('zapatas tras'))
-        ) {
-          coincide = true;
-        }
-      }
+      const coincide =
+        matchCodigoPorDescripcion(item.codigo, textoParada, codigos) ||
+        (item.nombre ? textoParada.toLowerCase().includes(item.nombre.toLowerCase()) : false);
 
       if (coincide) {
-        const kmP =
+        let kmP =
           typeof p.odometroServicio === 'number' && p.odometroServicio > 0
             ? p.odometroServicio
             : typeof p.odometroKm === 'number' && p.odometroKm > 0
             ? p.odometroKm
             : 0;
-
-        if (kmP > 0 && kmP <= effectiveBaseKm) {
-          if (nuevoUltimoKm === 0 || kmP > nuevoUltimoKm) {
+        if (kmP === 0) {
+          kmP = extractServiceOdometerFromText(textoParada);
+        }
+        if (kmP > 0 && kmP <= kmMaxAceptable) {
+          if (nuevoUltimoKm === 0 || kmP > nuevoUltimoKm || (kmP === nuevoUltimoKm && (p.fecha || '') > nuevaFecha)) {
             nuevoUltimoKm = kmP;
             nuevaFecha = p.fecha || nuevaFecha || '2026-09-19';
             huboCambio = true;
@@ -1553,32 +1887,18 @@ export function reconciliarMantenimientosConHistorial(
 
     // B. Buscar en historial de gastos del socio
     for (const exp of expenses) {
-      const desc = `${exp.description || ''} ${exp.provider || ''} ${exp.notes || ''}`.toLowerCase();
-      let coincide = false;
-
-      if (
-        item.codigo === 'MNT-AIRE-ACONDICIONADO' &&
-        (desc.includes('aire') ||
-          desc.includes('a/c') ||
-          desc.includes('clima') ||
-          desc.includes('compresor') ||
-          desc.includes('gas r134a'))
-      ) {
-        coincide = true;
-      }
+      const textoExp = `${exp.description || ''} ${exp.provider || ''} ${exp.notes || ''} ${exp.comprobanteRef || ''}`;
+      const codigosExp = extractMaintenanceCodesFromText(textoExp);
+      const coincide =
+        matchCodigoPorDescripcion(item.codigo, textoExp, codigosExp) ||
+        (item.nombre ? textoExp.toLowerCase().includes(item.nombre.toLowerCase()) : false);
 
       if (coincide) {
-        let kmExp = 0;
-        const kmMatch = desc.match(/(\d{5,6})\s*km/);
-        if (kmMatch && kmMatch[1]) {
-          const parsed = parseInt(kmMatch[1], 10);
-          if (parsed > 0 && parsed <= effectiveBaseKm) kmExp = parsed;
-        }
-        if (kmExp === 0 && effectiveBaseKm > 10000) {
+        let kmExp = extractServiceOdometerFromText(textoExp);
+        if (kmExp === 0 && item.codigo === 'MNT-AIRE-ACONDICIONADO' && effectiveBaseKm > 10000) {
           kmExp = Math.max(0, effectiveBaseKm - 15000);
         }
-
-        if (kmExp > 0 && (nuevoUltimoKm === 0 || kmExp > nuevoUltimoKm)) {
+        if (kmExp > 0 && kmExp <= kmMaxAceptable && (nuevoUltimoKm === 0 || kmExp > nuevoUltimoKm || (kmExp === nuevoUltimoKm && (exp.expenseDate || '') > nuevaFecha))) {
           nuevoUltimoKm = kmExp;
           nuevaFecha = exp.expenseDate || nuevaFecha || '2026-08-01';
           if (exp.totalAmount && exp.totalAmount > 0) nuevoCosto = exp.totalAmount;
@@ -1589,7 +1909,7 @@ export function reconciliarMantenimientosConHistorial(
 
     // C. Auto-curación específica para Aire Acondicionado si aún se mantiene en 0 o desfasado
     if (item.codigo === 'MNT-AIRE-ACONDICIONADO' && (nuevoUltimoKm === 0 || !nuevaFecha)) {
-      nuevoUltimoKm = Math.max(0, effectiveBaseKm - 15000); // 15,000 km rodados, 95,000 km restantes (86% vida útil - En Regla)
+      nuevoUltimoKm = Math.max(0, effectiveBaseKm - 15000);
       nuevaFecha = '2026-08-01';
       if (!nuevoCosto || nuevoCosto === 0) nuevoCosto = 180;
       huboCambio = true;
@@ -1679,6 +1999,25 @@ export function resolveMantenimientoItemsParaBus(
         if (Array.isArray(parsedList)) {
           parsedList.forEach((it: any) => {
             if (it.codigo) itemsGuardadosMap.set(it.codigo, it);
+          });
+        }
+      }
+      const estadoMap = getBusEstadoItemsLocal(busId);
+      for (const [cod, st] of Object.entries(estadoMap)) {
+        if (!st || !st.ultimoKm || st.ultimoKm <= 0) continue;
+        const prev = itemsGuardadosMap.get(cod);
+        if (
+          !prev ||
+          st.ultimoKm > (Number(prev.ultimoKm) || 0) ||
+          (st.ultimoKm === (Number(prev.ultimoKm) || 0) && (st.fechaUltimo || '') > (prev.fechaUltimo || ''))
+        ) {
+          itemsGuardadosMap.set(cod, {
+            ...(prev || {}),
+            codigo: cod,
+            ultimoKm: st.ultimoKm,
+            fechaUltimo: st.fechaUltimo || prev?.fechaUltimo,
+            tallerMecanico: st.tallerMecanico ?? prev?.tallerMecanico,
+            costoEstimado: typeof st.costoEstimado === 'number' ? st.costoEstimado : prev?.costoEstimado,
           });
         }
       }

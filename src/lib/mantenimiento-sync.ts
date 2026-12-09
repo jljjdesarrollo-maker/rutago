@@ -14,7 +14,15 @@
  *    - Dispara eventos de interfaz reactivos (`rg_combo_unidad_actualizado`, `rg_owner_expenses_sync`, etc.).
  */
 
-import { syncMantenimientoConfigConServidor, reconciliarMantenimientosConHistorial } from './mantenimiento-estaciones';
+import {
+  syncMantenimientoConfigConServidor,
+  reconciliarMantenimientosConHistorial,
+  resolveMantenimientoItemsParaBus,
+  saveBusEstadoItemsLocal,
+  getBusEstadoItemsLocal,
+  type EstadoMantenimientoItem,
+} from './mantenimiento-estaciones';
+import { getParadasPagoByBus } from './paradas-vt-storage';
 import { getActiveBusId, getLatestBusOdometer } from './fleet-storage';
 import { OwnerExpense } from '../types/expenses';
 import { saveOwnerExpense, fetchOwnerExpensesFromApi } from './owner-expenses-storage';
@@ -275,16 +283,46 @@ export async function syncMantenimientoBidireccional(busId?: string): Promise<{ 
 
     // C. Auto-curación y reconciliación silenciosa del catálogo técnico con el historial de comprobantes
     try {
+      const odoObj = getLatestBusOdometer(targetBusId);
+      let baseKm = odoObj?.kmFinal
+        ? parseFloat(odoObj.kmFinal.replace(/[^0-9.]/g, '')) || 893485
+        : 893485;
+      for (const par of getParadasPagoByBus(targetBusId)) {
+        const kmPar = par.odometroServicio || par.odometroKm || 0;
+        if (kmPar > baseKm) baseKm = kmPar;
+      }
+      for (const st of Object.values(getBusEstadoItemsLocal(targetBusId))) {
+        if (st?.ultimoKm && st.ultimoKm > baseKm) baseKm = st.ultimoKm;
+      }
       const storageKey = `rg_mantenimientos_v2_${targetBusId}`;
       const rawItems = localStorage.getItem(storageKey);
-      if (rawItems) {
-        const localItems = JSON.parse(rawItems);
-        if (Array.isArray(localItems) && localItems.length > 0) {
-          const odoObj = getLatestBusOdometer(targetBusId);
-          const baseKm = odoObj?.kmFinal
-            ? parseFloat(odoObj.kmFinal.replace(/[^0-9.]/g, '')) || 893485
-            : 893485;
-          reconciliarMantenimientosConHistorial(localItems, targetBusId, baseKm);
+      const localItems = rawItems ? JSON.parse(rawItems) : resolveMantenimientoItemsParaBus(targetBusId, baseKm);
+      if (Array.isArray(localItems) && localItems.length > 0) {
+        const { items: itemsReconciliados, reparados } = reconciliarMantenimientosConHistorial(localItems, targetBusId, baseKm);
+        if (reparados > 0) {
+          const prevByCode = new Map<string, any>();
+          for (const prevIt of localItems) {
+            if (prevIt?.codigo) prevByCode.set(prevIt.codigo, prevIt);
+          }
+          const mapUpdates: Record<string, EstadoMantenimientoItem> = {};
+          for (const it of itemsReconciliados) {
+            if (it?.codigo && typeof it.ultimoKm === 'number' && it.ultimoKm > 0) {
+              const prevIt = prevByCode.get(it.codigo);
+              const changed = !prevIt || prevIt.ultimoKm !== it.ultimoKm || prevIt.fechaUltimo !== it.fechaUltimo;
+              const isSeedDefault = it.fechaUltimo === '2026-09-19' && (it.ultimoKm === 893100 || it.ultimoKm === 893085);
+              if (changed && !isSeedDefault) {
+                mapUpdates[it.codigo] = {
+                  ultimoKm: it.ultimoKm,
+                  fechaUltimo: it.fechaUltimo || '',
+                  tallerMecanico: it.tallerMecanico || undefined,
+                  costoEstimado: typeof it.costoEstimado === 'number' ? it.costoEstimado : undefined,
+                };
+              }
+            }
+          }
+          if (Object.keys(mapUpdates).length > 0) {
+            saveBusEstadoItemsLocal(targetBusId, mapUpdates, false);
+          }
         }
       }
     } catch (healErr) {
