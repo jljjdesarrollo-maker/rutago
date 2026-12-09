@@ -7205,3 +7205,38 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Pruebas Unitarias (`bun test tests/`):** **312 de 312 pruebas aprobadas al 100%** (0 fallos, 1,992 aserciones en 46 archivos), incluyendo las 7 pruebas nuevas en `tests/mantenimiento-sync-reconciliacion.test.ts` (reconstrucción de Lubricadora + 3 filtros con `Km` y `[MNT-*]`, aislamiento `IZQ/DER` en frenos/bocinas, fusión monotónica de `estadoItems`, `syncMantenimientoBidireccional` en móvil limpio, no-cruce de durabilidad llantas vs frenos, exclusión contable en `isDirectOwnerExpense`, e inferencia de categoría `LLANTAS` + `paymentMethod`).
   - **ESLint & TypeScript:** `eslint` limpio (0 errores/warnings) en los 8 archivos intervenidos/creados de `src/` y `tests/` y cero errores TypeScript nuevos en el código implementado.
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.90.md`.
+
+---
+
+### 🛡️ 48. Saneamiento de Odómetros Retroactivos, Época de Recalibración Multi-Dispositivo y Refresco PWA (v3.61.91)
+* **Fecha:** 2026-12-09
+* **Versión:** `v3.61.91`
+* **Estado:** 🟢 **IMPLEMENTADO, CERTIFICADO EN PRUEBAS UNITARIAS Y LINT, DESPLEGADO Y RECALIBRADO EN NUBE**
+* **Contexto y Hallazgos de Auditoría (`BUS-01`):**
+  1. **Contaminación de `ultimoKm = 918,608` en 24 de los 33 ítems:**
+     - Al descargar en limpio los 64 gastos históricos en `syncMantenimientoBidireccional`, aquellos comprobantes anteriores a `v3.61.90` que no incluían `(Km ...)` en su descripción hacían que `syncRetroactiveParadasFromExpenses` (`src/lib/paradas-vt-storage.ts`) cayera al respaldo `localStorage.getItem('rg_last_km_BUS-01')` (el odómetro actual del bus: `918,608 km`).
+     - Como resultado, 24 ítems con fechas pasadas (`2026-05-21` a `2026-12-01`) quedaron grabados en nube con `ultimoKm = 918,608`, poniendo su desgaste en `0 km` y ocultando **6 ítems vencidos reales**:
+       - `MNT-ROTACION-BATERIAS` (`2026-10-02` · `897,111 km` · recorrido `21,497 km` / intervalo `8,600 km` → **VENCIDO +12,897 km**; el chofer no había registrado rotación posterior).
+       - `MNT-RACHES-FRENO` (`2026-11-11` · `909,858 km` · recorrido `8,750 km` / `800 km` → **VENCIDO +7,950 km**).
+       - `MNT-ENGRASE-CHASIS` (`2026-11-23` · `913,768 km` · recorrido `4,840 km` / `1,500 km` → **VENCIDO +3,340 km**).
+       - `MNT-ZAPATAS-POST-IZQ` (`2026-10-21` · `903,237 km` · recorrido `15,371 km` / `12,500 km` → **VENCIDO +2,871 km**).
+       - `MNT-FILT-AIRE-SEC` (`2026-10-06` · `898,433 km` · recorrido `20,175 km` / `20,000 km` → **VENCIDO +175 km**).
+       - `MNT-BOCINAS-POST` (`2026-05-21` · `~854,280 km` · recorrido `~64,328 km` / `50,000 km` → **VENCIDO ~+14,328 km**).
+     - Además, `MNT-SOPLADO-AIRE` y `MNT-LAVADO-MALLA-PASILLO` (`2026-11-23` · `913,768 km`) llevaban `4,840 km` (a solo `160 km` de vencer).
+     - En `MNT-ACEITE-CORONA`, aunque coincidió por texto entre `Caja y Corona` y `MNT-ACEITE-CAJA`, el Socio confirmó expresamente que **el `29/09/2026` sí se cambió el aceite de corona** (`894,947 km`).
+* **Cambios Ejecutados (`v3.61.91`):**
+  1. **`src/lib/paradas-vt-storage.ts`:**
+     - Nuevo helper `resolveHistoricalOdometerForExpense`: prohíbe usar `rg_last_km_*` (odómetro actual). Si no hay `(Km ...)` en el texto, consulta `kmPorFecha` (odómetro oficial del arqueo/calibración de esa fecha en `/api/buses/odometro`) o `getCalibracionParaFecha`, y si no existe dato, devuelve `0`.
+     - Nuevo saneador `sanearParadasRetroactivasContaminadas`: detecta y repara `PARADA-RETRO-*` ya cacheadas en dispositivos que hubieran heredado el odómetro actual (`918,608`) teniendo una fecha pasada.
+  2. **`src/lib/mantenimiento-estaciones.ts` y `src/lib/mantenimiento-sync.ts`:**
+     - En `matchCodigoPorDescripcion` y `reconciliarMantenimientosConHistorial`: cuando existen códigos explícitos `[MNT-...]`, valida únicamente esos códigos, aliases oficiales (`ZAPATAS-DEL/POST`) y cascadas (`resolverCascadaEstacion`), evitando cruces ambiguos por texto.
+     - En `syncMantenimientoBidireccional`: pre-resuelve `kmPorFecha` vía `getCalibracionParaFecha` y `GET /api/buses/odometro?busId=...&fecha=...` para gastos sin `Km` en texto, ejecuta `sanearParadasRetroactivasContaminadas` y sincroniza contadores.
+  3. **`src/app/api/config/mantenimiento/route.ts` y `src/components/transport/MantenimientoScreen.tsx`:**
+     - Agregado `estadoSanitizedVersion` en `BusMantenimientoConfig`. Cuando el servidor publica una época de saneamiento superior a la caché local (`rg_mnt_sanitized_ver_v1_`), el cliente fuerza sobreescritura limpia (`saveBusEstadoItemsLocal(..., true)`) y recarga la vista sin re-subir contadores contaminados.
+  4. **`public/sw.js`, `package.json`, `HomeScreenVT.tsx` y `tests/mantenimiento-sync-reconciliacion.test.ts`:**
+     - Incremento de caché PWA a `rutago-v3.2`, versión a `v3.61.91`, y 3 pruebas unitarias nuevas (pruebas 8, 9 y 10) certificando la no-herencia de `rg_last_km`, saneamiento de `PARADA-RETRO-*` y sobreescritura por `estadoSanitizedVersion`.
+     - Recalibración oficial en PostgreSQL (`BUS-01`, `estadoSanitizedVersion: 2`) restaurando los 24 ítems afectados a sus kilometrajes reales verificados de arqueos diarios (incluyendo `MNT-ROTACION-BATERIAS` en `897,111 km` / `2026-10-02` y `MNT-ACEITE-CORONA` en `894,947 km` / `2026-09-29`).
+  5. **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.91.md`.
+* **Certificación Técnica (`v3.61.91`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **315 de 315 pruebas aprobadas al 100%** (0 fallos, 2,006 aserciones en 46 archivos).
+  - **ESLint:** 0 errores en los 7 archivos intervenidos/verificados.

@@ -23,6 +23,7 @@ export interface BusMantenimientoConfig {
   combosPersonalizados?: Record<string, any>;
   catalogoPersonalizado?: any[];
   estadoItems?: Record<string, EstadoMantenimientoItem>;
+  estadoSanitizedVersion?: number;
   decisionTomada: boolean;
   fechaDecision: string;
   origenDispositivo?: string;
@@ -309,6 +310,7 @@ export async function PUT(req: NextRequest) {
       catalogoPersonalizado,
       estadoItems,
       estadoItemsForceOverwrite,
+      estadoSanitizedVersion,
       decisionTomada,
       fechaDecision,
       origenDispositivo,
@@ -371,6 +373,11 @@ export async function PUT(req: NextRequest) {
       estadoItems: estadoItems && typeof estadoItems === "object"
         ? mergeEstadoItemsServer(prev.estadoItems, estadoItems, Boolean(estadoItemsForceOverwrite))
         : prev.estadoItems,
+      estadoSanitizedVersion: typeof estadoSanitizedVersion === "number" && Number.isFinite(estadoSanitizedVersion)
+        ? (estadoItemsForceOverwrite
+            ? Math.max(0, Math.round(estadoSanitizedVersion))
+            : Math.max(Number(prev.estadoSanitizedVersion) || 0, Math.round(estadoSanitizedVersion)))
+        : prev.estadoSanitizedVersion,
       decisionTomada: typeof decisionTomada === "boolean" ? decisionTomada : true,
       fechaDecision: fechaDecision || prev.fechaDecision || new Date().toISOString().split("T")[0],
       origenDispositivo: origenDispositivo || prev.origenDispositivo || "Cliente Web / Móvil",

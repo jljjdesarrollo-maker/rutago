@@ -83,6 +83,7 @@ const STORAGE_PREFIX_DECISION = 'rg_mantenimiento_decision_';
 export const STORAGE_PREFIX_COMBO_UNIDAD = 'rg_combo_estacion_v1_';
 export const STORAGE_PREFIX_INTERVALOS = 'rg_bus_intervalos_override_';
 export const STORAGE_PREFIX_ESTADO = 'rg_mantenimientos_estado_v1_';
+export const STORAGE_PREFIX_SANITIZED_VER = 'rg_mnt_sanitized_ver_v1_';
 
 export interface EstadoMantenimientoItem {
   ultimoKm: number;
@@ -236,8 +237,8 @@ export function saveBusEstadoItemsLocal(
         }
       }
     }
-    if (changed) {
-      window.dispatchEvent(new CustomEvent('rg_mantenimiento_config_sync', { detail: { busId } }));
+    if (changed || forceOverwrite) {
+      window.dispatchEvent(new CustomEvent('rg_mantenimiento_config_sync', { detail: { busId, forceReloadItems: true } }));
     }
   } catch (err) {
     console.warn('Error al guardar estadoItems local:', err);
@@ -368,10 +369,21 @@ export async function syncMantenimientoConfigConServidor(busId: string, force = 
             );
           }
         }
-        // Hidratar y fusionar monotónicamente contadores de mantenimiento entre dispositivos
+        // Hidratar y fusionar contadores de mantenimiento entre dispositivos (con soporte de época de saneamiento)
         const serverEstado = data.estadoItems && typeof data.estadoItems === 'object' ? data.estadoItems : {};
+        const serverSanitizedVer = Number(data.estadoSanitizedVersion) || 0;
+        let localSanitizedVer = 0;
+        try {
+          localSanitizedVer = Number(localStorage.getItem(`${STORAGE_PREFIX_SANITIZED_VER}${busId}`) || '0') || 0;
+        } catch {}
+        const needsForceSanitize = serverSanitizedVer > localSanitizedVer && Object.keys(serverEstado).length > 0;
         if (Object.keys(serverEstado).length > 0) {
-          saveBusEstadoItemsLocal(busId, serverEstado, false);
+          saveBusEstadoItemsLocal(busId, serverEstado, needsForceSanitize);
+          if (needsForceSanitize) {
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX_SANITIZED_VER}${busId}`, String(serverSanitizedVer));
+            } catch {}
+          }
         }
         const localEstado = getBusEstadoItemsLocal(busId);
         const deltasParaSubir: Record<string, EstadoMantenimientoItem> = {};
@@ -1687,6 +1699,16 @@ function matchCodigoPorDescripcion(
 ): boolean {
   if (!codigo) return false;
   if (codigosEnTexto.includes(codigo)) return true;
+  if (codigosEnTexto.length > 0) {
+    if ((codigo === 'MNT-ZAPATAS-DEL-IZQ' || codigo === 'MNT-ZAPATAS-DEL-DER') && codigosEnTexto.includes('MNT-ZAPATAS-DEL')) {
+      return true;
+    }
+    if ((codigo === 'MNT-ZAPATAS-POST-IZQ' || codigo === 'MNT-ZAPATAS-POST-DER') && codigosEnTexto.includes('MNT-ZAPATAS-POST')) {
+      return true;
+    }
+    const cascada = resolverCascadaEstacion(codigosEnTexto);
+    return cascada.includes(codigo);
+  }
 
   const d = textoRaw.toLowerCase();
   switch (codigo) {
@@ -1842,10 +1864,12 @@ export function reconciliarMantenimientosConHistorial(
     // 0. Aplicar estado sincronizado de nube si es más reciente
     const stCloud = item.codigo ? estadoNube[item.codigo] : undefined;
     if (stCloud && stCloud.ultimoKm > 0 && stCloud.ultimoKm <= kmMaxAceptable) {
+      const mismoDiaSaneado = Boolean(stCloud.fechaUltimo && nuevaFecha && stCloud.fechaUltimo === nuevaFecha && stCloud.ultimoKm < nuevoUltimoKm && nuevoUltimoKm >= effectiveBaseKm);
       if (
         nuevoUltimoKm === 0 ||
         stCloud.ultimoKm > nuevoUltimoKm ||
-        (stCloud.ultimoKm === nuevoUltimoKm && (stCloud.fechaUltimo || '') > nuevaFecha)
+        (stCloud.ultimoKm === nuevoUltimoKm && (stCloud.fechaUltimo || '') > nuevaFecha) ||
+        mismoDiaSaneado
       ) {
         nuevoUltimoKm = stCloud.ultimoKm;
         if (stCloud.fechaUltimo) nuevaFecha = stCloud.fechaUltimo;
@@ -1863,7 +1887,7 @@ export function reconciliarMantenimientosConHistorial(
 
       const coincide =
         matchCodigoPorDescripcion(item.codigo, textoParada, codigos) ||
-        (item.nombre ? textoParada.toLowerCase().includes(item.nombre.toLowerCase()) : false);
+        (codigos.length === 0 && item.nombre ? textoParada.toLowerCase().includes(item.nombre.toLowerCase()) : false);
 
       if (coincide) {
         let kmP =
@@ -1891,7 +1915,7 @@ export function reconciliarMantenimientosConHistorial(
       const codigosExp = extractMaintenanceCodesFromText(textoExp);
       const coincide =
         matchCodigoPorDescripcion(item.codigo, textoExp, codigosExp) ||
-        (item.nombre ? textoExp.toLowerCase().includes(item.nombre.toLowerCase()) : false);
+        (codigosExp.length === 0 && item.nombre ? textoExp.toLowerCase().includes(item.nombre.toLowerCase()) : false);
 
       if (coincide) {
         let kmExp = extractServiceOdometerFromText(textoExp);

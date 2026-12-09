@@ -12,6 +12,7 @@ import {
 } from './owner-expenses-storage';
 import type { PiezaRepuestoItem } from '../types/expenses';
 import { extractMaintenanceCodesFromText, extractServiceOdometerFromText } from './mantenimiento-estaciones';
+import { getCalibracionParaFecha } from './odometro-calibracion-quincena';
 
 export type ParadaPagador = 'AYUDANTE' | 'SOCIO' | 'CHOFER';
 export type SocioModalidadPago = 'TRANSFERENCIA_TOTAL' | 'TRANSFERENCIA_PARCIAL' | 'CREDITO_FIADO';
@@ -271,7 +272,125 @@ export function recordDeletedParadaId(id: string): void {
  * hacia el Historial de Paradas Técnicas (rg_paradas_pago_v1), permitiendo auditarlos,
  * visualizarlos y anularlos en cascada limpia con el botón papelera [ 🗑️ ].
  */
-export function syncRetroactiveParadasFromExpenses(busId?: string): number {
+/**
+ * Resuelve el odómetro histórico real de un gasto de mantenimiento sin contaminarlo
+ * con el odómetro actual del bus cuando el comprobante no trae "(Km ...)" escrito.
+ */
+export function resolveHistoricalOdometerForExpense(
+  exp: { busId?: string; expenseDate?: string; description?: string; notes?: string; comprobanteRef?: string } | null | undefined,
+  fallbackBusId?: string,
+  kmPorFecha?: Record<string, number>
+): number {
+  if (!exp) return 0;
+  const textoBuscarKm = `${exp.notes || ''} ${exp.description || ''} ${exp.comprobanteRef || ''}`;
+  const kmTexto = extractServiceOdometerFromText(textoBuscarKm);
+  if (kmTexto > 0 && !isNaN(kmTexto)) return kmTexto;
+
+  const fecha = (exp.expenseDate || '').trim();
+  if (fecha && kmPorFecha && typeof kmPorFecha[fecha] === 'number' && kmPorFecha[fecha] > 0) {
+    return Math.round(kmPorFecha[fecha]);
+  }
+
+  const targetBus = exp.busId || fallbackBusId || 'BUS-01';
+  if (fecha && (targetBus === 'BUS-01' || targetBus === '01')) {
+    const cal = getCalibracionParaFecha(fecha);
+    if (cal && cal.kmLlegada > 0) {
+      return cal.kmLlegada;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Repara paradas retroactivas (PARADA-RETRO-*) previamente cacheadas que hayan heredado
+ * erróneamente el odómetro actual del bus en lugar del kilometraje real de su fecha histórica.
+ */
+export function sanearParadasRetroactivasContaminadas(
+  busId?: string,
+  kmActualBus?: number,
+  kmPorFecha?: Record<string, number>
+): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const rawParadas = localStorage.getItem(STORAGE_PARADAS_KEY);
+    if (!rawParadas) return 0;
+    const paradasList: ParadaPagoRegistro[] = JSON.parse(rawParadas);
+    if (!Array.isArray(paradasList) || paradasList.length === 0) return 0;
+
+    let expensesById = new Map<string, any>();
+    try {
+      const rawExp = localStorage.getItem('rutago_owner_expenses_v1');
+      if (rawExp) {
+        const allExp = JSON.parse(rawExp);
+        if (Array.isArray(allExp)) {
+          allExp.forEach((e: any) => {
+            if (e?.id) expensesById.set(e.id, e);
+          });
+        }
+      }
+    } catch {}
+
+    const todayIso = new Date().toISOString().split('T')[0];
+    let healed = 0;
+
+    const updated = paradasList.map((p) => {
+      if (!p || !p.id || !p.id.startsWith('PARADA-RETRO-')) return p;
+      if (busId && p.busId && p.busId !== busId) return p;
+
+      const targetBus = p.busId || busId || 'BUS-01';
+      let lastKm = typeof kmActualBus === 'number' && kmActualBus > 0 ? kmActualBus : 0;
+      if (lastKm === 0) {
+        try {
+          const rawOdo = localStorage.getItem(`rg_last_km_${targetBus}`);
+          if (rawOdo) lastKm = parseInt(rawOdo, 10) || 0;
+        } catch {}
+      }
+
+      const expId = p.ownerExpenseId || p.id.replace('PARADA-RETRO-', '');
+      const exp = expensesById.get(expId);
+      const textoBase = exp
+        ? `${exp.notes || ''} ${exp.description || ''} ${exp.comprobanteRef || ''}`
+        : (p.detalleTrabajo || '');
+      const kmTexto = extractServiceOdometerFromText(textoBase);
+      const kmReal = kmTexto > 0
+        ? kmTexto
+        : resolveHistoricalOdometerForExpense(
+            exp || { busId: targetBus, expenseDate: p.fecha, description: p.detalleTrabajo },
+            targetBus,
+            kmPorFecha
+          );
+
+      const currentKmParada = Number(p.odometroServicio || p.odometroKm || 0);
+      const esFechaPasada = Boolean(p.fecha && p.fecha < todayIso);
+      const coincideKmActualBus = lastKm > 0 && currentKmParada === lastKm && esFechaPasada;
+      const difiereDeKmReal = kmReal > 0 && currentKmParada !== kmReal && (coincideKmActualBus || kmTexto > 0 || Math.abs(currentKmParada - kmReal) > 500);
+
+      if (coincideKmActualBus || difiereDeKmReal) {
+        healed++;
+        return {
+          ...p,
+          odometroKm: kmReal,
+          odometroServicio: kmReal > 0 ? kmReal : undefined,
+        };
+      }
+      return p;
+    });
+
+    if (healed > 0) {
+      localStorage.setItem(STORAGE_PARADAS_KEY, JSON.stringify(updated));
+      window.dispatchEvent(
+        new CustomEvent('rg_paradas_pago_updated', { detail: { busId, healedCount: healed } })
+      );
+    }
+    return healed;
+  } catch (err) {
+    console.warn('Aviso al sanear paradas retroactivas:', err);
+    return 0;
+  }
+}
+
+export function syncRetroactiveParadasFromExpenses(busId?: string, kmPorFecha?: Record<string, number>): number {
   if (typeof window === 'undefined') return 0;
   try {
     const rawParadas = localStorage.getItem(STORAGE_PARADAS_KEY);
@@ -289,6 +408,7 @@ export function syncRetroactiveParadasFromExpenses(busId?: string): number {
     const deletedExpenseIds = getDeletedExpenseIds();
 
     // Leer los gastos del socio
+    sanearParadasRetroactivasContaminadas(busId, undefined, kmPorFecha);
     const rawExpenses = localStorage.getItem('rutago_owner_expenses_v1');
     if (!rawExpenses) return 0;
     const allExpenses: any[] = JSON.parse(rawExpenses);
@@ -473,15 +593,7 @@ export function syncRetroactiveParadasFromExpenses(busId?: string): number {
       // Deducir Odómetro y códigos técnicos reales desde descripción/notas
       const textoBuscarKm = `${exp.notes || ''} ${exp.description || ''} ${exp.comprobanteRef || ''}`;
       const codigosMantenimiento = extractMaintenanceCodesFromText(textoBuscarKm);
-      let odoKm = extractServiceOdometerFromText(textoBuscarKm);
-      if (!odoKm || isNaN(odoKm)) {
-        try {
-          const rawOdo = localStorage.getItem(`rg_last_km_${exp.busId || 'BUS-01'}`);
-          if (rawOdo) odoKm = parseInt(rawOdo, 10);
-        } catch {
-          odoKm = 0;
-        }
-      }
+      const odoKm = resolveHistoricalOdometerForExpense(exp, busId, kmPorFecha);
 
       // Deducir pagador y modalidades
       const esDeChofer =

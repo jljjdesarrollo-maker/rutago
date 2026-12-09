@@ -38,8 +38,10 @@ import {
   saveParadaPago,
   getParadasPagoByBus,
   syncRetroactiveParadasFromExpenses,
+  sanearParadasRetroactivasContaminadas,
   calcularDurabilidadRepuesto,
 } from '@/lib/paradas-vt-storage';
+import { syncMantenimientoConfigConServidor, STORAGE_PREFIX_SANITIZED_VER } from '@/lib/mantenimiento-estaciones';
 import { syncMantenimientoBidireccional } from '@/lib/mantenimiento-sync';
 import { isDirectOwnerExpense } from '@/lib/monthly-audit-statement';
 
@@ -346,11 +348,11 @@ describe('🔄 SINCRONIZACIÓN MULTI-DISPOSITIVO, RECONCILIACIÓN Y PRECISIÓN (
 
   it('7. Verificación estática de ChoferMantenimientoWidget y MantenimientoEstacionesModal (categoría, método pago y pushEstadoItems)', () => {
     const widgetSrc = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/transport/ChoferMantenimientoWidget.tsx'),
+      path.join(path.resolve(__dirname, '..'), 'src/components/transport/ChoferMantenimientoWidget.tsx'),
       'utf8'
     );
     const modalSrc = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/transport/mantenimiento/MantenimientoEstacionesModal.tsx'),
+      path.join(path.resolve(__dirname, '..'), 'src/components/transport/mantenimiento/MantenimientoEstacionesModal.tsx'),
       'utf8'
     );
 
@@ -364,5 +366,168 @@ describe('🔄 SINCRONIZACIÓN MULTI-DISPOSITIVO, RECONCILIACIÓN Y PRECISIÓN (
 
     expect(modalSrc).toContain('pushEstadoItemsAlServidor(activeBusId, estadoUpdates)');
     expect(modalSrc).toContain("[${estacionCodigosSeleccionados.join(', ')}] (Km ${kmServicio.toLocaleString()})");
+  });
+
+  it('8. syncRetroactiveParadasFromExpenses NO hereda rg_last_km actual (918,608) para gastos históricos sin Km en texto', () => {
+    const busId = 'BUS-01';
+    mockLocalStorage.setItem('rg_last_km_BUS-01', '918608');
+    mockLocalStorage.setItem(
+      'rutago_owner_expenses_v1',
+      JSON.stringify([
+        {
+          id: 'gasto-parada-1790965216673',
+          busId,
+          expenseDate: '2026-10-02',
+          category: 'OTROS',
+          description:
+            '[RUTA-AYUDANTE] Parada Técnica Electroauto y Baterías [MNT-ROTACION-BATERIAS] - Mantenimiento sin costo / Garantía',
+          provider: 'Terminal / Taller Parada',
+          totalAmount: 0,
+          paidAmount: 0,
+          pendingBalance: 0,
+          paymentMethod: 'EFECTIVO',
+          status: 'PAGADO',
+          createdAt: '2026-10-02T18:20:16.848Z',
+        },
+      ])
+    );
+
+    // Sin kmPorFecha: debe quedar en 0 (nunca 918608)
+    const creadasSinMapa = syncRetroactiveParadasFromExpenses(busId);
+    expect(creadasSinMapa).toBe(1);
+    let paradas = getParadasPagoByBus(busId);
+    expect(paradas[0].odometroKm).toBe(0);
+    expect(paradas[0].odometroServicio || 0).toBe(0);
+
+    // Con kmPorFecha oficial (897111): sanea la parada al km real histórico y mantiene MNT-ROTACION-BATERIAS VENCIDA
+    const saneadas = sanearParadasRetroactivasContaminadas(busId, 918608, { '2026-10-02': 897111 });
+    expect(saneadas).toBe(1);
+    paradas = getParadasPagoByBus(busId);
+    expect(paradas[0].odometroServicio).toBe(897111);
+
+    const itemsBase = resolveMantenimientoItemsParaBus(busId, 918608).map((it) =>
+      it.codigo === 'MNT-ROTACION-BATERIAS' ? { ...it, ultimoKm: 0, fechaUltimo: '' } : it
+    );
+    const { items: rec } = reconciliarMantenimientosConHistorial(itemsBase, busId, 918608);
+    const bat = rec.find((it) => it.codigo === 'MNT-ROTACION-BATERIAS');
+    expect(bat?.ultimoKm).toBe(897111);
+    expect(bat?.fechaUltimo).toBe('2026-10-02');
+    expect(918608 - (bat?.ultimoKm || 0)).toBeGreaterThanOrEqual(bat?.intervaloKm || 8600);
+  });
+
+  it('9. sanearParadasRetroactivasContaminadas limpia PARADA-RETRO-* ya cacheadas con 918,608 y evita falso cruce Caja vs Corona', () => {
+    const busId = 'BUS-01';
+    mockLocalStorage.setItem('rg_last_km_BUS-01', '918608');
+    mockLocalStorage.setItem(
+      'rutago_owner_expenses_v1',
+      JSON.stringify([
+        {
+          id: 'gasto-parada-1790913651843',
+          busId,
+          expenseDate: '2026-09-29',
+          category: 'MOTOR_CAJA_CORONA',
+          description:
+            'Parada Técnica Caja y Corona (Transmisión) [MNT-BRONCES-SINCRONIZADOS, MNT-MNT-CAJA, MNT-KIT-EMBRAGUE, MNT-ACEITE-CAJA, MNT-AIRE-ACONDICIONADO]',
+          provider: 'Taller Transmisión',
+          totalAmount: 2724.5,
+          paidAmount: 1102.49,
+          pendingBalance: 1622.01,
+          paymentMethod: 'TRANSFERENCIA',
+          status: 'PAGADO',
+          createdAt: '2026-09-29T18:00:00.000Z',
+        },
+      ])
+    );
+    mockLocalStorage.setItem(
+      'rg_paradas_pago_v1',
+      JSON.stringify([
+        {
+          id: 'PARADA-RETRO-gasto-parada-1790913651843',
+          busId,
+          disco: '01',
+          fecha: '2026-09-29',
+          estacionId: 'MANTENIMIENTO_MAYOR',
+          estacionNombre: 'Mantenimiento Mayor',
+          taller: 'Taller Transmisión',
+          odometroKm: 918608,
+          odometroServicio: 918608,
+          codigosMantenimiento: [
+            'MNT-BRONCES-SINCRONIZADOS',
+            'MNT-MNT-CAJA',
+            'MNT-KIT-EMBRAGUE',
+            'MNT-ACEITE-CAJA',
+            'MNT-AIRE-ACONDICIONADO',
+          ],
+          ownerExpenseId: 'gasto-parada-1790913651843',
+          costoTotal: 2724.5,
+          pagador: 'SOCIO',
+          createdAt: '2026-09-29T18:00:00.000Z',
+        },
+      ])
+    );
+
+    const saneadas = sanearParadasRetroactivasContaminadas(busId, 918608, { '2026-09-29': 894947 });
+    expect(saneadas).toBe(1);
+
+    const itemsBase = resolveMantenimientoItemsParaBus(busId, 918608).map((it) => ({
+      ...it,
+      ultimoKm: 0,
+      fechaUltimo: '',
+    }));
+    const { items: rec } = reconciliarMantenimientosConHistorial(itemsBase, busId, 918608);
+    const aceiteCaja = rec.find((it) => it.codigo === 'MNT-ACEITE-CAJA');
+    const aceiteCorona = rec.find((it) => it.codigo === 'MNT-ACEITE-CORONA');
+    expect(aceiteCaja?.ultimoKm).toBe(894947);
+    // Con códigos explícitos [MNT-ACEITE-CAJA], no debe cruzar por texto hacia MNT-ACEITE-CORONA
+    expect(aceiteCorona?.fechaUltimo).not.toBe('2026-09-29');
+  });
+
+  it('10. syncMantenimientoConfigConServidor aplica estadoSanitizedVersion sobrescribiendo caché 918,608 sin re-subirla', async () => {
+    const busId = 'BUS-01';
+    saveBusEstadoItemsLocal(
+      busId,
+      {
+        'MNT-ROTACION-BATERIAS': { ultimoKm: 918608, fechaUltimo: '2026-10-02' },
+      },
+      true
+    );
+
+    const putPayloads: any[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: any) => {
+      if (url.includes('/api/config/mantenimiento') && (!init || init.method !== 'PUT')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              busId,
+              moduloActivo: true,
+              nivelControl: 'TOTAL',
+              estadoSanitizedVersion: 2,
+              estadoItems: {
+                'MNT-ROTACION-BATERIAS': { ultimoKm: 897111, fechaUltimo: '2026-10-02' },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (init?.method === 'PUT') {
+        putPayloads.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+    }) as any;
+
+    try {
+      await syncMantenimientoConfigConServidor(busId, true);
+      const estadoFinal = getBusEstadoItemsLocal(busId);
+      expect(estadoFinal['MNT-ROTACION-BATERIAS']?.ultimoKm).toBe(897111);
+      expect(mockLocalStorage.getItem(`${STORAGE_PREFIX_SANITIZED_VER}${busId}`)).toBe('2');
+      // No debe re-subir el 918608 contaminado al servidor
+      expect(putPayloads.length).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

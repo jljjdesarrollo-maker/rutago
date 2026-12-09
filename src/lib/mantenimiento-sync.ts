@@ -20,13 +20,15 @@ import {
   resolveMantenimientoItemsParaBus,
   saveBusEstadoItemsLocal,
   getBusEstadoItemsLocal,
+  extractServiceOdometerFromText,
   type EstadoMantenimientoItem,
 } from './mantenimiento-estaciones';
+import { getCalibracionParaFecha } from './odometro-calibracion-quincena';
 import { getParadasPagoByBus } from './paradas-vt-storage';
 import { getActiveBusId, getLatestBusOdometer } from './fleet-storage';
 import { OwnerExpense } from '../types/expenses';
 import { saveOwnerExpense, fetchOwnerExpensesFromApi } from './owner-expenses-storage';
-import { syncRetroactiveParadasFromExpenses } from './paradas-vt-storage';
+import { syncRetroactiveParadasFromExpenses, sanearParadasRetroactivasContaminadas } from './paradas-vt-storage';
 
 const SYNC_DIAGNOSTIC_KEY = 'rg_mantenimiento_sync_diagnostic_v1';
 
@@ -278,8 +280,44 @@ export async function syncMantenimientoBidireccional(busId?: string): Promise<{ 
       }
     }
 
-    // B. Sincronizar nuevas paradas operativas a partir de los gastos descargados
-    syncRetroactiveParadasFromExpenses(targetBusId);
+    // B. Resolver odómetros reales por fecha para gastos históricos sin "(Km ...)" y sanear/sincronizar paradas
+    const kmPorFecha: Record<string, number> = {};
+    if (Array.isArray(remoteExpenses)) {
+      const fechasSinKm = new Set<string>();
+      for (const exp of remoteExpenses) {
+        if (!exp || exp.status === 'ANULADO' || !exp.expenseDate) continue;
+        if (exp.busId && exp.busId !== targetBusId) continue;
+        const txt = `${(exp as any).notes || ''} ${exp.description || ''} ${exp.comprobanteRef || ''}`;
+        if (extractServiceOdometerFromText(txt) === 0) {
+          const cal = (targetBusId === 'BUS-01' || targetBusId === '01') ? getCalibracionParaFecha(exp.expenseDate) : undefined;
+          if (cal && cal.kmLlegada > 0) {
+            kmPorFecha[exp.expenseDate] = cal.kmLlegada;
+          } else {
+            fechasSinKm.add(exp.expenseDate);
+          }
+        }
+      }
+      if (fechasSinKm.size > 0 && typeof fetch === 'function') {
+        await Promise.all(
+          Array.from(fechasSinKm).slice(0, 20).map(async (f) => {
+            try {
+              const r = await fetch(`/api/buses/odometro?busId=${encodeURIComponent(targetBusId)}&fecha=${encodeURIComponent(f)}`, { cache: 'no-store' });
+              if (!r.ok) return;
+              const j = await r.json();
+              const kmF = Number(j?.data?.odometroFecha?.kmFinal);
+              if (Number.isFinite(kmF) && kmF > 0) {
+                kmPorFecha[f] = Math.round(kmF);
+              }
+            } catch {}
+          })
+        );
+      }
+    }
+    const healedParadas = sanearParadasRetroactivasContaminadas(targetBusId, undefined, kmPorFecha);
+    syncRetroactiveParadasFromExpenses(targetBusId, kmPorFecha);
+    if (healedParadas > 0) {
+      window.dispatchEvent(new CustomEvent('rg_mantenimientos_auto_reconciliados', { detail: { busId: targetBusId, healedParadas } }));
+    }
 
     // C. Auto-curación y reconciliación silenciosa del catálogo técnico con el historial de comprobantes
     try {

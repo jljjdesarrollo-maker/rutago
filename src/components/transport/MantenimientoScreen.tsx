@@ -846,6 +846,9 @@ export function MantenimientoScreen({
       if (detail.itemsActivos) {
         setItemsActivosConfig(detail.itemsActivos);
       }
+      if (detail.estadoItems || detail.forceReloadItems) {
+        setItems(cargarItems(activeBusId));
+      }
     };
 
     window.addEventListener('rg_mantenimiento_config_sync', handleSync);
