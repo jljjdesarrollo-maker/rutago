@@ -7240,3 +7240,42 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 * **Certificación Técnica (`v3.61.91`):**
   - **Pruebas Unitarias (`bun test tests/`):** **315 de 315 pruebas aprobadas al 100%** (0 fallos, 2,006 aserciones en 46 archivos).
   - **ESLint:** 0 errores en los 7 archivos intervenidos/verificados.
+
+---
+
+### 📋 49. Reestructuración de Comprensión Operativa en Historial de Mantenimientos, Hoja de Vida por Componente (33 Ítems + Llantas/Ruta) y Reportes PDF por Período (v3.61.92)
+
+* **Fecha:** 2026-12-14
+* **Versión:** `v3.61.92`
+* **Estado:** 🟡 **PROPUESTA APROBADA — PENDIENTE DE IMPLEMENTACIÓN**
+* **Contexto y Causas Raíz Auditadas:**
+  1. **Opacidad en la lectura de trabajos realizados (especialmente en registros retroactivos / días después):**
+     - `syncRetroactiveParadasFromExpenses` (`src/lib/paradas-vt-storage.ts`) asigna `detalleTrabajo = exp.description || exp.notes`, heredando plantillas contables internas (ej. *"Parada Técnica Frenos, Rodaje y Suspensión [MNT-ZAPATAS-DEL-IZQ, ...] - Crédito Total Fiado Taller"* o *"[HISTÓRICO RUTA LIQUIDADO YYYY-MM-DD] Novedad / Arreglo: ..."*).
+     - En `ChoferMantenimientoWidget.tsx`, los chips legibles (`itemsRealizados` y `codigosMantenimiento` traducidos al catálogo) están condicionados a `!p.detalleTrabajo`, ocultando sistemáticamente los nombres humanos de las tareas realizadas.
+     - Adicionalmente, el modal de historial en `ChoferMantenimientoWidget.tsx` omite los campos técnicos ya existentes (`piezasRepuesto`, `impresionesGenerales`, `costoManoObra`, `duracionKmAnterior`, `diasDesdeAnterior`, `alertaGarantia`, `factura`), mientras `MantenimientoScreen.tsx` recorta su lista inline a `.slice(0, 10)` y no ofrece acceso al modal completo ni exportación PDF.
+     - El filtro/resumen de `CHOFER` absorbe cualquier registro con `costoTotal === 0` (mezclando garantías de taller sin costo).
+  2. **Ausencia de vista por componente / origen y cálculo de vida útil:**
+     - No existe una vista agrupada por ítem del catálogo (33 ítems oficiales, ej. *Aceite de Corona*, *Zapatas Del. Izq/Der*, *Zapatas Post. Izq/Der*) ni conteo estructurado de **Llantas** (cantidad, nuevas vs. reencauches, eje y exclusión de parchadas menores del promedio de vida útil), ni separación contable sin doble conteo en facturas conjuntas.
+  3. **Ausencia de exportación PDF de mantenimientos por rango:**
+     - Falta botón de exportación PDF en el Historial para períodos rápidos (`1M`, `3M`, `6M`) y rango personalizado validado `<= 6 meses` (`<= 183 días`).
+  4. **Exclusión explícita acordada con el usuario:**
+     - **NO** extraer ni importar gastos libres del `ArqueoGeneralScreen` / `DailyRecord.expenses` hacia el historial de mantenimientos, evitando duplicidad con los registros que asienta el chofer o el socio en Mantenimiento / `OwnerExpense`.
+
+* **Cambios Planificados (`v3.61.92`):**
+  1. **Nuevo motor de lectura clara, duración y hoja de vida (`src/lib/mantenimiento-historial-analytics.ts`):**
+     - Limpieza y humanización determinista de descripciones contables (`formatTrabajoLegible`), traduciendo `[MNT-...]` con `CATALOGO_MAESTRO_HINO_AK` y preservando íntegros los arreglos en ruta sin duplicar categoría ni modalidad de pago.
+     - Comparativa automática contra el cambio inmediatamente anterior en **todo** el historial del bus (aunque quede fuera del período filtrado), calculando `kmDesdeAnterior`, `diasDesdeAnterior`, `porcentajeVidaUtil`, alerta de **cambio prematuro / garantía** (`< 60%` del intervalo oficial) cruzada con taller/marca, y proporción **Preventivo vs. Correctivo/Ruta**.
+     - Agregador **Por Ítem / Componente** para los 33 ítems oficiales, **Zapatas desglosadas en 4 posiciones** (Del. Izq/Der, Post. Izq/Der), **Llantas** (separando compras/cambios con cantidad, nuevas vs. reencauches y eje, de servicios menores como parchadas/alineación) y **Arreglos en Ruta**, evitando doble conteo de costos en facturas conjuntas.
+  2. **Modal Unificado de Historial (`src/components/transport/mantenimiento/MantenimientoHistorialModal.tsx`):**
+     - Componente único compartido entre `ChoferMantenimientoWidget.tsx` y `MantenimientoScreen.tsx` (eliminando el límite de 10 ítems y dando acceso completo desde ambos paneles).
+     - Dos pestañas claras: **`Cronología`** (todos los 33 ítems + llantas + arreglos en ruta ordenados por fecha y odómetro) y **`Por Ítem / Componente`** (hoja de vida con buscador instantáneo, filtro *"Por aclarar"* para registros ambiguos, y toggle para ítems sin movimiento).
+     - Acción **`Aclarar detalle`** en tarjetas para enriquecer registros retroactivos (ítems cubiertos, cantidad/tipo de llantas, marca, notas y odómetro real) mediante `PUT /api/owner-expenses` + `localStorage`, sin alterar el monto contable.
+     - Corrección de clasificación de `CHOFER` (no absorber garantías de taller `$0` como novedad de chofer).
+  3. **Captura enriquecida sin fricción (`src/components/socio/OwnerExpensesScreen.tsx` y `src/components/transport/ChoferMantenimientoWidget.tsx`):**
+     - Bloque colapsable opcional en `OwnerExpensesScreen` para categorías mecánicas con odómetro sugerido de fecha, selector de ítems `[MNT-...]` y detalle rápido de llantas (cantidad, nueva/reencauche, eje) serializado de forma compatible sin migraciones SQL.
+  4. **Generador de Reportes PDF (`src/lib/generate-mantenimiento-historial-pdf.ts`):**
+     - Selector de período en cabecera del modal: `1 Mes`, `3 Meses`, `6 Meses` y rango personalizado validado `<= 6 meses` (máx. 183 días), con opción de alcance (*Todo el bus* o *Solo filtro actual*) y exportación puntual de un componente específico.
+     - **Página 1 autocontenida:** KPIs del período (Km recorridos, Total invertido, `$/km`, ratio Preventivo vs. Ruta), desglose por pagador y sistema, **Conteo de Llantas, Zapatas (4 ruedas) e Ítems Clave** con su duración en km/días y alertas de desgaste prematuro.
+     - **Páginas siguientes:** Bitácora cronológica completa y legible (33 ítems + arreglos en ruta) sin códigos internos.
+  5. **Pruebas unitarias y certificación (`tests/mantenimiento-historial-comprension.test.ts`):**
+     - Cobertura completa del formateador legible, cálculo de duración fuera de ventana, no-duplicidad de facturas conjuntas, conteo de llantas vs. parchadas, validación de rango `<= 6 meses`, exclusión de `DailyRecord.expenses` y generación PDF.
