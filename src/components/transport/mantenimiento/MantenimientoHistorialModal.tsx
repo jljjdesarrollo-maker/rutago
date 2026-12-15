@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+
+function normalizeSearchText(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
 import {
   AlertTriangle,
   Building2,
@@ -107,6 +114,17 @@ export function MantenimientoHistorialModal({
   const [editLlantaEje, setEditLlantaEje] = useState<'DELANTERO' | 'POSTERIOR' | 'AMBOS'>('POSTERIOR');
   const [guardandoDetalle, setGuardandoDetalle] = useState(false);
 
+  // Reiniciar filtros transitorios al abrir el modal para evitar quedar atrapado en una búsqueda o filtro vacío previo
+  useEffect(() => {
+    if (isOpen) {
+      setBusqueda('');
+      setFiltroPagador('TODOS');
+      setFiltroTipo('TODOS');
+      setRangoVista('TODO');
+      setExpandedKey(null);
+    }
+  }, [isOpen]);
+
   const paradasActivasBus = useMemo(
     () => (paradas || []).filter((p) => p && p.estado !== 'ANULADO'),
     [paradas]
@@ -132,8 +150,47 @@ export function MantenimientoHistorialModal({
     }));
   }, [paradasPorRangoVista, comparativasGlobales]);
 
+  const conteosFiltros = useMemo(() => {
+    let preventivos = 0;
+    let ruta = 0;
+    let aclarar = 0;
+    let socio = 0;
+    let ayudante = 0;
+    let chofer = 0;
+    for (const { parada, trabajo, esChofer } of paradasEnriquecidas) {
+      if (trabajo.esArregloRuta) ruta++;
+      else preventivos++;
+      if (trabajo.necesitaAclaracion) aclarar++;
+      if (esChofer) chofer++;
+      else if (parada.pagador === 'AYUDANTE') ayudante++;
+      else socio++;
+    }
+    return {
+      total: paradasEnriquecidas.length,
+      preventivos,
+      ruta,
+      aclarar,
+      socio,
+      ayudante,
+      chofer,
+    };
+  }, [paradasEnriquecidas]);
+
+  const hayFiltrosActivos =
+    busqueda.trim().length > 0 ||
+    filtroPagador !== 'TODOS' ||
+    filtroTipo !== 'TODOS' ||
+    rangoVista !== 'TODO';
+
+  const limpiarTodosFiltros = () => {
+    setBusqueda('');
+    setFiltroPagador('TODOS');
+    setFiltroTipo('TODOS');
+    setRangoVista('TODO');
+  };
+
   const paradasFiltradas = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
+    const q = normalizeSearchText(busqueda.trim());
     return paradasEnriquecidas.filter(({ parada, trabajo, esChofer }) => {
       if (filtroPagador === 'CHOFER' && !esChofer) return false;
       if (filtroPagador === 'AYUDANTE' && (esChofer || parada.pagador !== 'AYUDANTE')) return false;
@@ -144,18 +201,27 @@ export function MantenimientoHistorialModal({
       if (filtroTipo === 'ACLARAR' && !trabajo.necesitaAclaracion) return false;
 
       if (q) {
-        const haystack = [
-          trabajo.tituloTrabajo,
-          trabajo.subtituloTecnico,
-          trabajo.chipsItems.join(' '),
-          trabajo.sistemaBadge,
-          parada.taller || '',
-          parada.factura || '',
-          parada.fecha || '',
-          String(getParadaOdometer(parada)),
-        ]
-          .join(' ')
-          .toLowerCase();
+        const piezasTxt = (parada.piezasRepuesto || [])
+          .map((pz) => `${pz.descripcion || ''} ${pz.marca || ''}`)
+          .join(' ');
+        const haystack = normalizeSearchText(
+          [
+            trabajo.tituloTrabajo,
+            trabajo.subtituloTecnico,
+            trabajo.chipsItems.join(' '),
+            trabajo.codigosResueltos.join(' '),
+            trabajo.sistemaBadge,
+            parada.estacionNombre || '',
+            parada.detalleTrabajo || '',
+            parada.notas || '',
+            (parada.itemsRealizados || []).join(' '),
+            piezasTxt,
+            parada.taller || '',
+            parada.factura || '',
+            parada.fecha || '',
+            String(getParadaOdometer(parada)),
+          ].join(' ')
+        );
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -176,11 +242,17 @@ export function MantenimientoHistorialModal({
       paradasFiltradas.map((e) => e.parada),
       comparativasGlobales
     );
-    const q = busqueda.trim().toLowerCase();
+    const q = normalizeSearchText(busqueda.trim());
     return todas.filter((h) => {
       if (!mostrarSinMovimiento && h.eventosCount === 0) return false;
       if (q) {
-        const txt = `${h.nombre} ${h.grupoLabel} ${h.codigo || ''}`.toLowerCase();
+        const eventosTxt = h.eventos
+          .map(
+            (ev) =>
+              `${ev.trabajo.tituloTrabajo} ${ev.parada.detalleTrabajo || ''} ${ev.parada.taller || ''}`
+          )
+          .join(' ');
+        const txt = normalizeSearchText(`${h.nombre} ${h.grupoLabel} ${h.codigo || ''} ${eventosTxt}`);
         if (!txt.includes(q)) return false;
       }
       return true;
@@ -697,24 +769,34 @@ export function MantenimientoHistorialModal({
             </div>
 
             <div className="relative flex-1 sm:max-w-xs">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
                 placeholder="Buscar corona, llantas, zapatas, taller..."
-                className="pl-9 h-10 text-xs rounded-xl bg-slate-50 border-slate-200"
+                className="pl-9 pr-8 h-10 text-xs rounded-xl bg-slate-50 border-slate-200"
               />
+              {busqueda.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBusqueda('')}
+                  aria-label="Limpiar búsqueda"
+                  className="w-6 h-6 rounded-full hover:bg-slate-200 text-slate-500 flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             {(['TODO', '1M', '3M', '6M'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setRangoVista(r)}
-                className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   rangoVista === r
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -724,50 +806,77 @@ export function MantenimientoHistorialModal({
               </button>
             ))}
             <span className="text-slate-300">|</span>
-            {(['TODOS', 'PREVENTIVO', 'RUTA', 'ACLARAR'] as const).map((tp) => (
-              <button
-                key={tp}
-                type="button"
-                onClick={() => setFiltroTipo(tp)}
-                className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                  filtroTipo === tp
-                    ? tp === 'ACLARAR'
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-[#053225] text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {tp === 'TODOS'
-                  ? 'Todos tipos'
+            {(['TODOS', 'PREVENTIVO', 'RUTA', 'ACLARAR'] as const).map((tp) => {
+              const cnt =
+                tp === 'TODOS'
+                  ? conteosFiltros.total
                   : tp === 'PREVENTIVO'
-                  ? 'Preventivos'
+                  ? conteosFiltros.preventivos
                   : tp === 'RUTA'
-                  ? 'En Ruta'
-                  : 'Por aclarar'}
-              </button>
-            ))}
+                  ? conteosFiltros.ruta
+                  : conteosFiltros.aclarar;
+              const isAct = filtroTipo === tp;
+              return (
+                <button
+                  key={tp}
+                  type="button"
+                  onClick={() => setFiltroTipo((prev) => (prev === tp && tp !== 'TODOS' ? 'TODOS' : tp))}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    isAct
+                      ? tp === 'ACLARAR'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-[#053225] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tp === 'TODOS'
+                    ? `Todos (${cnt})`
+                    : tp === 'PREVENTIVO'
+                    ? `Preventivos (${cnt})`
+                    : tp === 'RUTA'
+                    ? `En Ruta (${cnt})`
+                    : `Por aclarar (${cnt})`}
+                </button>
+              );
+            })}
             <span className="text-slate-300">|</span>
             {(['TODOS', 'SOCIO', 'AYUDANTE', 'CHOFER'] as const).map((pg) => (
               <button
                 key={pg}
                 type="button"
-                onClick={() => setFiltroPagador(pg)}
-                className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                onClick={() => setFiltroPagador((prev) => (prev === pg && pg !== 'TODOS' ? 'TODOS' : pg))}
+                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   filtroPagador === pg
                     ? 'bg-slate-800 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                {pg === 'TODOS' ? 'Todos pagos' : pg === 'SOCIO' ? 'Socio' : pg === 'AYUDANTE' ? 'Ayudante' : 'Chofer'}
+                {pg === 'TODOS'
+                  ? 'Todos pagos'
+                  : pg === 'SOCIO'
+                  ? `Socio (${conteosFiltros.socio})`
+                  : pg === 'AYUDANTE'
+                  ? `Ayudante (${conteosFiltros.ayudante})`
+                  : `Chofer (${conteosFiltros.chofer})`}
               </button>
             ))}
+            {hayFiltrosActivos && (
+              <button
+                type="button"
+                onClick={limpiarTodosFiltros}
+                className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+              >
+                <X className="w-3 h-3" />
+                <span>Limpiar filtros</span>
+              </button>
+            )}
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-2.5 bg-slate-50/40">
           {tabActiva === 'CRONOLOGIA' ? (
             paradasFiltradas.length === 0 ? (
-              <div className="py-12 text-center space-y-2">
+              <div className="py-12 text-center space-y-3">
                 <Wrench className="w-8 h-8 text-slate-300 mx-auto" />
                 <p className="text-sm font-semibold text-slate-700">
                   Sin registros en esta vista
@@ -775,8 +884,25 @@ export function MantenimientoHistorialModal({
                 <p className="text-xs text-slate-500 max-w-sm mx-auto">
                   {paradasActivasBus.length === 0
                     ? 'Aún no hay mantenimientos ni arreglos en ruta registrados para esta unidad.'
-                    : 'Prueba cambiando el rango de fechas o limpiando los filtros.'}
+                    : `Hay ${paradasActivasBus.length} registros guardados en este bus, pero los filtros activos (${
+                        filtroTipo === 'ACLARAR'
+                          ? 'Por aclarar'
+                          : filtroTipo === 'PREVENTIVO'
+                          ? 'Preventivos'
+                          : filtroTipo === 'RUTA'
+                          ? 'En Ruta'
+                          : 'búsqueda / período / pagador'
+                      }) ocultaron las coincidencias.`}
                 </p>
+                {paradasActivasBus.length > 0 && hayFiltrosActivos && (
+                  <Button
+                    type="button"
+                    onClick={limpiarTodosFiltros}
+                    className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Ver todos los {paradasActivasBus.length} registros
+                  </Button>
+                )}
               </div>
             ) : (
               paradasFiltradas.map(({ parada: p, trabajo, comparativa, esChofer }) => {
@@ -930,8 +1056,19 @@ export function MantenimientoHistorialModal({
               </div>
 
               {hojasComponentes.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-500">
-                  No hay componentes que coincidan con tu búsqueda o filtro actual.
+                <div className="py-10 text-center space-y-2.5">
+                  <p className="text-xs text-slate-500">
+                    No hay componentes que coincidan con tu búsqueda o filtro actual.
+                  </p>
+                  {hayFiltrosActivos && (
+                    <Button
+                      type="button"
+                      onClick={limpiarTodosFiltros}
+                      className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                    >
+                      Limpiar filtros
+                    </Button>
+                  )}
                 </div>
               ) : (
                 hojasComponentes.map((hoja) => {

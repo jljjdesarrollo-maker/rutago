@@ -7276,3 +7276,6 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 * **Certificación Técnica (`v3.61.92`):**
   - **Pruebas Unitarias (`bun test tests/`):** **322 de 322 pruebas aprobadas al 100%** (0 fallos, 2,044 aserciones en 47 archivos, incluyendo 7 nuevas pruebas en `tests/mantenimiento-historial-comprension.test.ts`).
   - **ESLint:** 0 errores en los 10 archivos modificados/creados.
+  - **Corrección UX de Búsqueda y Filtros (`MantenimientoHistorialModal.tsx`):**
+    - Se detectó que al quedar activo el filtro `Por aclarar` (sin coincidencias en buses con registros ya claros), el resto de controles (`Todo / 1M / 3M / 6M`, pagador, búsqueda y cierre/reapertura del modal) mantenían `Por aclarar` activo bloqueando la vista en `0`.
+    - Solución aplicada: reinicio automático de filtros al abrir el modal, conteos visibles en cada chip (`Todos (N)`, `Por aclarar (N)`), botón `Limpiar filtros` en barra y estado vacío, botón `X` en buscador, búsqueda sin tildes incluyendo `detalleTrabajo`, `itemsRealizados`, `piezasRepuesto` y códigos `[MNT-...]`, y layout `flex-wrap` sin ocultar filtros tras scroll horizontal.
