@@ -61,7 +61,19 @@ import {
   syncAllLocalExpensesToApi,
 } from '../../lib/owner-expenses-storage';
 import { getCurrentYearMonth, getTodayDateString, formatFechaCompletaEcuador } from '../../lib/date-helpers';
+import { getActiveBusId, getBusOdometerForDate } from '../../lib/fleet-storage';
+import { CATALOGO_MAESTRO_HINO_AK } from '../../lib/mantenimiento-catalogo';
+import { pushEstadoItemsAlServidor, type EstadoMantenimientoItem } from '../../lib/mantenimiento-estaciones';
+import { syncRetroactiveParadasFromExpenses, type PiezaRepuestoItem } from '../../lib/paradas-vt-storage';
 import type { UserSession } from '../transport/types';
+
+const MAINTENANCE_EXPENSE_CATEGORIES = new Set<OwnerExpenseCategory>([
+  'ACEITES_FILTROS',
+  'FRENOS_RODAJE',
+  'MOTOR_CAJA_CORONA',
+  'ELECTRICO',
+  'LLANTAS',
+]);
 
 interface Props {
   initialBusId?: string;
@@ -126,6 +138,16 @@ export default function OwnerExpensesScreen({
   const [formBankName, setFormBankName] = useState('Banco de Loja');
   const [formComprobanteRef, setFormComprobanteRef] = useState('');
   const [formPhotoPreview, setFormPhotoPreview] = useState<string | null>(null);
+
+  // Detalle técnico opcional para categorías mecánicas (v3.61.92)
+  const [mostrarDetalleTecnico, setMostrarDetalleTecnico] = useState(false);
+  const [formTechOdometer, setFormTechOdometer] = useState('');
+  const [formTechCodigos, setFormTechCodigos] = useState<string[]>([]);
+  const [formTechBusqueda, setFormTechBusqueda] = useState('');
+  const [formTechIncluirLlantas, setFormTechIncluirLlantas] = useState(false);
+  const [formTechLlantasQty, setFormTechLlantasQty] = useState('2');
+  const [formTechLlantasTipo, setFormTechLlantasTipo] = useState<'NUEVA' | 'REENCAUCHE' | 'USADA'>('NUEVA');
+  const [formTechLlantasEje, setFormTechLlantasEje] = useState<'DELANTERO' | 'POSTERIOR' | 'AMBOS'>('POSTERIOR');
 
   // Estados del Formulario de Abono
   const [abonoDate, setAbonoDate] = useState<string>(() => getTodayDateString());
@@ -629,8 +651,36 @@ export default function OwnerExpensesScreen({
       ? busId
       : (availableBuses[0]?.numeroDisco ? `BUS-${availableBuses[0].numeroDisco}` : 'BUS-01');
     setFormBusId(initialTargetBus);
+    setMostrarDetalleTecnico(false);
+    setFormTechOdometer('');
+    setFormTechCodigos([]);
+    setFormTechBusqueda('');
+    setFormTechIncluirLlantas(false);
+    setFormTechLlantasQty('2');
+    setFormTechLlantasTipo('NUEVA');
+    setFormTechLlantasEje('POSTERIOR');
     setIsNewExpenseOpen(true);
   };
+
+  useEffect(() => {
+    if (!isNewExpenseOpen || !mostrarDetalleTecnico) return;
+    if (!MAINTENANCE_EXPENSE_CATEGORIES.has(formCategory) || !formDate) return;
+    const targetBus = formBusId || (busId !== 'TODOS' ? busId : 'BUS-01');
+    const discoTarget = targetBus.replace(/^BUS-0?/i, '').padStart(2, '0') || '01';
+    let active = true;
+    getBusOdometerForDate(discoTarget, formDate)
+      .then((res) => {
+        if (!active) return;
+        const km = Number(res?.kmFinal) || 0;
+        if (km > 0) {
+          setFormTechOdometer((prev) => (prev ? prev : String(km)));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isNewExpenseOpen, mostrarDetalleTecnico, formCategory, formDate, formBusId, busId]);
 
   // Guardar nuevo gasto ("Modo Rápido 1-2-3")
   const handleSaveExpense = async (e: React.FormEvent) => {
@@ -653,13 +703,53 @@ export default function OwnerExpensesScreen({
     const pending = Math.max(0, total - paid);
     const targetBus = formBusId || (busId !== 'TODOS' ? busId : (availableBuses[0]?.numeroDisco ? `BUS-${availableBuses[0].numeroDisco}` : 'BUS-01'));
 
+    const esCategoriaMantenimiento = MAINTENANCE_EXPENSE_CATEGORIES.has(formCategory);
+    const techKm = esCategoriaMantenimiento ? (parseInt(formTechOdometer.replace(/[^\d]/g, ''), 10) || 0) : 0;
+    const codigosActivos = esCategoriaMantenimiento ? formTechCodigos : [];
+    const incluirLlantas = esCategoriaMantenimiento && formTechIncluirLlantas;
+
+    const piezasTech: PiezaRepuestoItem[] = [];
+    let llantasTag = '';
+    if (incluirLlantas) {
+      const qty = Math.max(1, Math.min(12, parseInt(formTechLlantasQty, 10) || 1));
+      llantasTag = `[LLANTAS:${qty}|${formTechLlantasTipo}|${formTechLlantasEje}]`;
+      const tipoLbl =
+        formTechLlantasTipo === 'REENCAUCHE'
+          ? 'Reencauche'
+          : formTechLlantasTipo === 'USADA'
+          ? 'Llanta usada'
+          : 'Llanta nueva';
+      const ejeLbl =
+        formTechLlantasEje === 'DELANTERO'
+          ? 'Eje Delantero'
+          : formTechLlantasEje === 'POSTERIOR'
+          ? 'Eje Posterior'
+          : 'Ambos Ejes';
+      piezasTech.push({
+        descripcion: `${qty}x ${tipoLbl} (${ejeLbl})`,
+        esOriginal: formTechLlantasTipo === 'NUEVA',
+        marca: tipoLbl,
+      });
+    }
+
+    const tagsTecnicos = [
+      codigosActivos.length > 0 ? `[${codigosActivos.join(', ')}]` : '',
+      llantasTag,
+      techKm > 0 ? `(Km ${techKm.toLocaleString()})` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const baseDesc = formDescription.trim() || 'Gasto operativo sin descripción';
+    const finalDescription = tagsTecnicos ? `${baseDesc} ${tagsTecnicos}` : baseDesc;
+
     const newExpense: OwnerExpense = {
       id: 'EXP-' + Date.now(),
       busId: targetBus,
       expenseDate: formDate,
       createdAt: new Date().toISOString(),
       category: formCategory,
-      description: formDescription.trim() || 'Gasto operativo sin descripción',
+      description: finalDescription,
       provider: formProvider.trim() || undefined,
       totalAmount: total,
       paidAmount: paid,
@@ -671,9 +761,26 @@ export default function OwnerExpensesScreen({
       origenPago: 'SOCIO_DIRECTO',
       descontadoEnRuta: false,
       status: pending <= 0 ? 'PAGADO' : 'PENDIENTE',
+      piezasRepuesto: piezasTech.length > 0 ? piezasTech : undefined,
     };
 
     await saveOwnerExpenseToApi(newExpense);
+    if (esCategoriaMantenimiento) {
+      syncRetroactiveParadasFromExpenses(targetBus);
+      if (codigosActivos.length > 0 && techKm > 0) {
+        const updates: Record<string, EstadoMantenimientoItem> = {};
+        codigosActivos.forEach((codigo) => {
+          updates[codigo] = {
+            ultimoKm: techKm,
+            fechaUltimo: formDate,
+            tallerMecanico: formProvider.trim() || 'Taller Particular',
+            costoEstimado: Math.round((total / codigosActivos.length) * 100) / 100,
+            updatedAt: new Date().toISOString(),
+          };
+        });
+        pushEstadoItemsAlServidor(targetBus, updates, false).catch(() => {});
+      }
+    }
     await loadData();
     setIsNewExpenseOpen(false);
 
@@ -1813,6 +1920,150 @@ export default function OwnerExpensesScreen({
                     className="w-full bg-gray-50 border-2 border-gray-200 focus:border-[#912D26] focus:bg-white rounded-xl px-3 py-2.5 text-xs text-gray-900 placeholder:text-gray-400 font-medium focus:outline-none transition"
                   />
                 </div>
+
+                {MAINTENANCE_EXPENSE_CATEGORIES.has(formCategory) && (
+                  <div className="border border-amber-200 bg-amber-50/50 rounded-xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !mostrarDetalleTecnico;
+                        setMostrarDetalleTecnico(next);
+                        if (next && formCategory === 'LLANTAS') {
+                          setFormTechIncluirLlantas(true);
+                        }
+                      }}
+                      className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-amber-100/50 transition cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Wrench className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                        <span className="text-[11px] font-black text-amber-950 truncate">
+                          Detalle Técnico (Km, piezas o cantidad de llantas)
+                        </span>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white text-amber-800 border border-amber-200">
+                          Opcional
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-black text-amber-900 ml-2">
+                        {mostrarDetalleTecnico ? 'Ocultar' : 'Completar'}
+                      </span>
+                    </button>
+
+                    {mostrarDetalleTecnico && (
+                      <div className="p-3 pt-2 border-t border-amber-200/80 space-y-2.5 bg-white">
+                        <div>
+                          <label className="text-[10px] font-black uppercase text-gray-600 block mb-1">
+                            Odómetro del servicio (Km)
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            placeholder="Ej: 908500 (se sugiere según la fecha)"
+                            value={formTechOdometer}
+                            onChange={(e) => setFormTechOdometer(e.target.value)}
+                            className="w-full bg-gray-50 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-gray-900"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-black uppercase text-gray-600 block mb-1">
+                            Componentes cambiados del bus ({formTechCodigos.length} seleccionados)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Buscar ítem (ej: corona, zapata, aceite, filtro...)"
+                            value={formTechBusqueda}
+                            onChange={(e) => setFormTechBusqueda(e.target.value)}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-[11px] text-gray-900 mb-1.5"
+                          />
+                          <div className="max-h-28 overflow-y-auto grid grid-cols-1 gap-1 pr-1">
+                            {CATALOGO_MAESTRO_HINO_AK.filter((item) => {
+                              const q = formTechBusqueda.trim().toLowerCase();
+                              if (!q) return true;
+                              return item.nombre.toLowerCase().includes(q) || item.codigo.toLowerCase().includes(q);
+                            })
+                              .slice(0, 14)
+                              .map((item) => {
+                                const activo = formTechCodigos.includes(item.codigo);
+                                return (
+                                  <button
+                                    key={item.codigo}
+                                    type="button"
+                                    onClick={() =>
+                                      setFormTechCodigos((prev) =>
+                                        prev.includes(item.codigo)
+                                          ? prev.filter((c) => c !== item.codigo)
+                                          : [...prev, item.codigo]
+                                      )
+                                    }
+                                    className={`px-2 py-1 rounded-lg border text-left text-[11px] font-semibold flex items-center justify-between transition cursor-pointer ${
+                                      activo
+                                        ? 'bg-amber-100 border-amber-400 text-amber-950 font-bold'
+                                        : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                                    }`}
+                                  >
+                                    <span className="truncate">{item.nombre}</span>
+                                    {activo && <Check className="w-3.5 h-3.5 text-amber-800 shrink-0 ml-1" />}
+                                  </button>
+                                );
+                              })}
+                          </div>
+                        </div>
+
+                        <div className="pt-1 border-t border-gray-100 space-y-2">
+                          <label className="flex items-center gap-2 text-[11px] font-bold text-gray-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={formTechIncluirLlantas}
+                              onChange={(e) => setFormTechIncluirLlantas(e.target.checked)}
+                              className="rounded border-gray-300"
+                            />
+                            <span>Incluye compra o cambio de llantas</span>
+                          </label>
+
+                          {formTechIncluirLlantas && (
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <div>
+                                <span className="text-[9px] font-bold text-gray-500 block mb-0.5">Cantidad</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={12}
+                                  value={formTechLlantasQty}
+                                  onChange={(e) => setFormTechLlantasQty(e.target.value)}
+                                  className="w-full border border-gray-300 rounded-lg px-2 py-1 text-xs font-bold text-gray-900"
+                                />
+                              </div>
+                              <div>
+                                <span className="text-[9px] font-bold text-gray-500 block mb-0.5">Condición</span>
+                                <select
+                                  value={formTechLlantasTipo}
+                                  onChange={(e) => setFormTechLlantasTipo(e.target.value as 'NUEVA' | 'REENCAUCHE' | 'USADA')}
+                                  className="w-full border border-gray-300 rounded-lg px-1.5 py-1 text-[11px] font-bold text-gray-900 bg-white"
+                                >
+                                  <option value="NUEVA">Nueva</option>
+                                  <option value="REENCAUCHE">Reencauche</option>
+                                  <option value="USADA">Usada</option>
+                                </select>
+                              </div>
+                              <div>
+                                <span className="text-[9px] font-bold text-gray-500 block mb-0.5">Eje</span>
+                                <select
+                                  value={formTechLlantasEje}
+                                  onChange={(e) => setFormTechLlantasEje(e.target.value as 'DELANTERO' | 'POSTERIOR' | 'AMBOS')}
+                                  className="w-full border border-gray-300 rounded-lg px-1.5 py-1 text-[11px] font-bold text-gray-900 bg-white"
+                                >
+                                  <option value="POSTERIOR">Posterior</option>
+                                  <option value="DELANTERO">Delantero</option>
+                                  <option value="AMBOS">Ambos</option>
+                                </select>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* PASO 3: TALLER, FORMA DE PAGO Y FECHA */}

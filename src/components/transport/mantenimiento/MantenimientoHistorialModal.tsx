@@ -270,11 +270,20 @@ export function MantenimientoHistorialModal({
   const abrirModalAclarar = (parada: ParadaPagoRegistro) => {
     const trabajo = formatTrabajoLegible(parada);
     const odoActual = getParadaOdometer(parada);
-    const sugerido = odoActual > 0 ? odoActual : getBusOdometerForDate(disco, parada.fecha);
 
     setParadaEditando(parada);
     setEditDetalle(trabajo.tituloTrabajo);
-    setEditOdometro(sugerido > 0 ? String(sugerido) : '');
+    setEditOdometro(odoActual > 0 ? String(odoActual) : '');
+    if (odoActual <= 0 && parada.fecha) {
+      getBusOdometerForDate(disco, parada.fecha)
+        .then((res) => {
+          const kmSug = Number(res?.kmFinal) || 0;
+          if (kmSug > 0) {
+            setEditOdometro((prev) => (prev ? prev : String(kmSug)));
+          }
+        })
+        .catch(() => {});
+    }
     setEditTaller(parada.taller || '');
     setEditFactura(parada.factura || '');
     setEditNotas(parada.impresionesGenerales || '');
