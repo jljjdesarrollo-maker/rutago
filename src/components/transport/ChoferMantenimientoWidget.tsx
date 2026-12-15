@@ -22,8 +22,6 @@ import {
   Calendar,
   Wifi,
   RefreshCw,
-  Search,
-  Filter,
   Droplets,
   FileText,
   Plus,
@@ -43,7 +41,6 @@ import {
   saveParadaPago,
   getParadasPagoByBus,
   calcularDesgasteRegularizacion,
-  filtrarParadasPagoOffline,
   calcularDurabilidadRepuesto,
   type ParadaPagoRegistro,
   type ParadaPagador,
@@ -72,90 +69,7 @@ import { ChoferJornadaCard } from './ChoferJornadaCard';
 import { ChoferDisponibilidadCard } from './ChoferDisponibilidadCard';
 import { getConfiguracionFlotaLocal } from '@/lib/vt-ventanas-storage';
 import { sincronizarArqueosYCalibracion } from '@/lib/turno-secuencia-tracker';
-
-function determinarTipoMantenimientoExperto(p: ParadaPagoRegistro): {
-  tipo: string;
-  badgeClass: string;
-  icono: string;
-} {
-  const est = (p.estacionId || '').toUpperCase();
-  const desc = ((p.detalleTrabajo || '') + ' ' + (p.notas || '') + ' ' + (p.taller || '')).toLowerCase();
-
-  if (
-    est.includes('ARREGLO') ||
-    desc.includes('novedad / arreglo') ||
-    desc.includes('revisión / garantía') ||
-    desc.includes('revision / garantia') ||
-    desc.includes('arreglo') ||
-    desc.includes('enlainar') ||
-    desc.includes('soldadura') ||
-    desc.includes('cruceta') ||
-    desc.includes('fusible') ||
-    desc.includes('foco') ||
-    desc.includes('terminales') ||
-    desc.includes('parchada')
-  ) {
-    return {
-      tipo: 'Arreglo Rápido / Novedad en Ruta',
-      badgeClass: 'bg-orange-100 text-orange-900 border-orange-300 font-extrabold',
-      icono: '🔧',
-    };
-  }
-  if (est === 'LUBRICADORA' || desc.includes('aceite') || desc.includes('lubric') || desc.includes('filtro')) {
-    return {
-      tipo: 'Preventivo Mayor de Fosa (Fluidos y Filtración)',
-      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-extrabold',
-      icono: '🛢️',
-    };
-  }
-  if (est === 'FRENOS_RUEDAS' || desc.includes('freno') || desc.includes('zapata') || desc.includes('pulm') || desc.includes('aire')) {
-    return {
-      tipo: 'Seguridad Activa Crítica (Frenos y Neumática)',
-      badgeClass: 'bg-rose-100 text-rose-800 border-rose-300 font-extrabold',
-      icono: '🛑',
-    };
-  }
-  if (est === 'LLANTAS' || desc.includes('llanta') || desc.includes('reencauche') || desc.includes('neumatic')) {
-    return {
-      tipo: 'Tren Rodante (Neumáticos y Reencauche)',
-      badgeClass: 'bg-amber-100 text-amber-900 border-amber-300 font-extrabold',
-      icono: '🛞',
-    };
-  }
-  if (est === 'ELECTROAUTO' || desc.includes('alternador') || desc.includes('bater') || desc.includes('carbon') || desc.includes('electr')) {
-    return {
-      tipo: 'Sistema Eléctrico y Carga (24V)',
-      badgeClass: 'bg-blue-100 text-blue-800 border-blue-300 font-extrabold',
-      icono: '⚡',
-    };
-  }
-  if (est === 'ALINEACION' || desc.includes('alinea') || desc.includes('balanceo') || desc.includes('direccion')) {
-    return {
-      tipo: 'Geometría y Dirección (Alineación / Balanceo)',
-      badgeClass: 'bg-cyan-100 text-cyan-800 border-cyan-300 font-extrabold',
-      icono: '🧭',
-    };
-  }
-  if (est === 'MNT_MAYOR' || est === 'MOTOR_MECANICO' || desc.includes('caja') || desc.includes('corona') || desc.includes('embrague') || desc.includes('muelle')) {
-    return {
-      tipo: 'Mantenimiento Mayor / Tren Motriz y Suspensión',
-      badgeClass: 'bg-purple-100 text-purple-800 border-purple-300 font-extrabold',
-      icono: '🛠️',
-    };
-  }
-  if (p.detalleTrabajo || p.esRetroactivo) {
-    return {
-      tipo: 'Mantenimiento Correctivo / Novedad en Ruta',
-      badgeClass: 'bg-orange-100 text-orange-900 border-orange-300 font-extrabold',
-      icono: '🔧',
-    };
-  }
-  return {
-    tipo: 'Mantenimiento General de Flota',
-    badgeClass: 'bg-slate-100 text-slate-800 border-slate-300 font-bold',
-    icono: '⚙️',
-  };
-}
+import { MantenimientoHistorialModal } from './mantenimiento/MantenimientoHistorialModal';
 
 function getKmPromedioDiarioFlota(): number {
   try {
@@ -284,10 +198,6 @@ export function ChoferMantenimientoWidget({
   const [filtroSemaforo, setFiltroSemaforo] = useState<'TODOS' | 'VENCIDOS' | 'POR_VENCER' | 'AL_DIA'>('TODOS');
   const [mostrarTalleresEspecializados, setMostrarTalleresEspecializados] = useState<boolean>(false);
   const [mostrarDetalleRadar, setMostrarDetalleRadar] = useState<boolean>(false);
-  // FASE 2 y 3: Búsqueda, Filtros de Estación y Pagador Offline para el Historial
-  const [busquedaHistorial, setBusquedaHistorial] = useState<string>('');
-  const [filtroEstacionHistorial, setFiltroEstacionHistorial] = useState<string>('TODAS');
-  const [filtroPagadorHistorial, setFiltroPagadorHistorial] = useState<'TODOS' | 'CHOFER' | 'AYUDANTE' | 'SOCIO'>('TODOS');
   const [, setComboSyncCounter] = useState<number>(0);
   const [outboxCount, setOutboxCount] = useState<number>(() => {
     if (typeof window === 'undefined') return 0;
@@ -1772,7 +1682,7 @@ export function ChoferMantenimientoWidget({
         esRetroactivo: esRetro,
         kmRodadosDesdeServicio: Math.max(0, kmActual - kmNum),
         costoTotal: costoNum,
-        pagador: costoNum === 0 ? 'CHOFER' : arregloPagador,
+        pagador: arregloPagador,
         montoCubiertoAyudante: arregloPagador === 'AYUDANTE' ? paidAmount : 0,
         descontadoEnVT: yaDescontado,
         socioModalidad: arregloPagador === 'SOCIO' ? arregloSocioModalidad : undefined,
@@ -1817,7 +1727,7 @@ export function ChoferMantenimientoWidget({
 
       const descContable = costoNum > 0
         ? `${esFechaAnteriorAyudante ? `[HISTÓRICO RUTA LIQUIDADO ${fechaFinal}] ` : ''}Novedad / Arreglo: ${descTrim} (Km ${kmNum.toLocaleString()}) - ${tallerFinal}`
-        : `${esFechaAnteriorAyudante ? `[HISTÓRICO RUTA LIQUIDADO ${fechaFinal}] ` : ''}Revisión / Garantía: ${descTrim} (Km ${kmNum.toLocaleString()}) - ${tallerFinal} [Sin costo / Chofer]`;
+        : `${esFechaAnteriorAyudante ? `[HISTÓRICO RUTA LIQUIDADO ${fechaFinal}] ` : ''}Revisión / Garantía: ${descTrim} (Km ${kmNum.toLocaleString()}) - ${tallerFinal} [Garantía / Sin costo]`;
 
       await saveOwnerExpenseToApi({
         id: expenseId,
@@ -1833,7 +1743,7 @@ export function ChoferMantenimientoWidget({
         provider: tallerFinal,
         comprobanteRef: facturaFinal ? `Fac: ${facturaFinal}` : undefined,
         abonos: abonosList,
-        origenPago: costoNum === 0 ? 'CHOFER' : (arregloPagador === 'AYUDANTE' ? 'AYUDANTE_RUTA' : 'SOCIO_DIRECTO'),
+        origenPago: arregloPagador === 'AYUDANTE' ? 'AYUDANTE_RUTA' : 'SOCIO_DIRECTO',
         descontadoEnRuta: arregloPagador === 'AYUDANTE',
         impresionesGenerales: arregloImpresiones.trim() || undefined,
         piezasRepuesto: arregloPiezas.filter((p) => p.descripcion.trim().length > 0),
@@ -1977,56 +1887,6 @@ export function ChoferMantenimientoWidget({
 
   const countChofer = useMemo(() => items.filter(it => it.asignadoChofer && it.activo !== false).length, [items]);
   const countTodos = useMemo(() => items.filter(it => it.activo !== false).length, [items]);
-
-  // FASE 2 y 3: Filtrado Offline en memoria del Historial de Paradas con Pagador
-  const paradasFiltradas = useMemo(() => {
-    let list = filtrarParadasPagoOffline(historialParadas, busquedaHistorial, filtroEstacionHistorial);
-    if (filtroPagadorHistorial === 'CHOFER') {
-      list = list.filter(p => p.pagador === 'CHOFER' || p.costoTotal === 0 || (p.detalleTrabajo && p.detalleTrabajo.toLowerCase().includes('chofer')));
-    } else if (filtroPagadorHistorial === 'AYUDANTE') {
-      list = list.filter(p => p.pagador === 'AYUDANTE');
-    } else if (filtroPagadorHistorial === 'SOCIO') {
-      list = list.filter(p => p.pagador === 'SOCIO');
-    }
-    return list;
-  }, [historialParadas, busquedaHistorial, filtroEstacionHistorial, filtroPagadorHistorial]);
-
-  // FASE 3: Resumen Ejecutivo del Historial para la Zona del Pulgar
-  const resumenHistorial = useMemo(() => {
-    let totalInvertido = 0;
-    let pagadoAyudante = 0;
-    let pagadoSocio = 0;
-    let pagadoChofer = 0;
-    let countAyudante = 0;
-    let countSocio = 0;
-    let countChofer = 0;
-
-    historialParadas.forEach(p => {
-      const costo = p.costoTotal || 0;
-      totalInvertido += costo;
-      if (p.pagador === 'CHOFER' || p.costoTotal === 0 || (p.detalleTrabajo && p.detalleTrabajo.toLowerCase().includes('chofer'))) {
-        pagadoChofer += costo;
-        countChofer++;
-      } else if (p.pagador === 'AYUDANTE') {
-        pagadoAyudante += costo;
-        countAyudante++;
-      } else {
-        pagadoSocio += costo;
-        countSocio++;
-      }
-    });
-
-    return {
-      totalServicios: historialParadas.length,
-      totalInvertido,
-      pagadoAyudante,
-      pagadoSocio,
-      pagadoChofer,
-      countAyudante,
-      countSocio,
-      countChofer,
-    };
-  }, [historialParadas]);
 
   // Si el módulo está apagado por el socio, no renderizar nada
   if (!getBusModuloMantenimientoActivo(activeBusId) || items.length === 0) return null;
@@ -3952,401 +3812,19 @@ export function ChoferMantenimientoWidget({
       )}
 
       {/* ========================================================= */}
-      {/* FASE A & 3: MODAL ERGONÓMICO DE HISTORIAL EN ZONA DEL PULGAR */}
-      {/* ========================================================= */}
-      {isHistorialModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-200">
-            {/* Tirador táctil ergonómico para smartphones */}
-            <div className="w-12 h-1.5 rounded-full bg-slate-300 mx-auto mt-2.5 sm:hidden shrink-0" />
-
-            {/* Cabecera del Historial con Sincronización a BD */}
-            <div className="p-3.5 sm:p-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-900 flex items-center justify-center shrink-0">
-                  <History className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <h3 className="font-black text-sm text-slate-900">
-                      Historial de Mantenimientos
-                    </h3>
-                    <Badge className="bg-amber-100 text-amber-900 border-amber-300 text-[10px] px-1.5 py-0 font-extrabold">
-                      Bus {disco}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-slate-500 font-medium truncate">
-                    Control operativo y financiero del vehículo
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={ejecutarSincronizacionManual}
-                  disabled={isSyncingManual}
-                  className="h-8 px-2.5 rounded-full bg-amber-100/80 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[11px] font-extrabold flex items-center gap-1.5 transition active:scale-95 cursor-pointer disabled:opacity-50 shadow-xs"
-                  title="Sincronizar subida y bajada con la base de datos central"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-amber-800 ${isSyncingManual ? 'animate-spin text-amber-600' : ''}`} />
-                  <span className="text-[11px]">{isSyncingManual ? 'Sincronizando...' : 'Sincronizar'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsHistorialModalOpen(false)}
-                  className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* FASE 3: TARJETA DE RESUMEN EJECUTIVO (ZONA DEL PULGAR) */}
-            <div className="px-3.5 pt-3 pb-2 bg-gradient-to-r from-amber-500/10 via-slate-50 to-emerald-500/10 border-b border-slate-200/80 shrink-0">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-2xs text-center">
-                  <span className="text-[10px] font-bold text-slate-500 block uppercase tracking-wider">Total Gastado</span>
-                  <span className="text-xs sm:text-sm font-black text-slate-900 font-mono">
-                    ${resumenHistorial.totalInvertido.toFixed(2)}
-                  </span>
-                  <span className="text-[9px] text-slate-400 block font-medium">
-                    {resumenHistorial.totalServicios} servicios
-                  </span>
-                </div>
-
-                <div className="p-2 rounded-xl bg-orange-50/80 border border-orange-200 shadow-2xs text-center">
-                  <span className="text-[10px] font-bold text-orange-800 block uppercase tracking-wider">Chofer / Novedad</span>
-                  <span className="text-xs sm:text-sm font-black text-orange-950 font-mono">
-                    ${resumenHistorial.pagadoChofer.toFixed(2)}
-                  </span>
-                  <span className="text-[9px] text-orange-700 block font-medium">
-                    {resumenHistorial.countChofer} arreglos
-                  </span>
-                </div>
-
-                <div className="p-2 rounded-xl bg-blue-50/70 border border-blue-200 shadow-2xs text-center">
-                  <span className="text-[10px] font-bold text-blue-700 block uppercase tracking-wider">En Ruta (Ayud.)</span>
-                  <span className="text-xs sm:text-sm font-black text-blue-900 font-mono">
-                    ${resumenHistorial.pagadoAyudante.toFixed(2)}
-                  </span>
-                  <span className="text-[9px] text-blue-600 block font-medium">
-                    {resumenHistorial.countAyudante} paradas
-                  </span>
-                </div>
-
-                <div className="p-2 rounded-xl bg-emerald-50/70 border border-emerald-200 shadow-2xs text-center">
-                  <span className="text-[10px] font-bold text-emerald-700 block uppercase tracking-wider">Socio Propietario</span>
-                  <span className="text-xs sm:text-sm font-black text-emerald-900 font-mono">
-                    ${resumenHistorial.pagadoSocio.toFixed(2)}
-                  </span>
-                  <span className="text-[9px] text-emerald-600 block font-medium">
-                    {resumenHistorial.countSocio} servicios
-                  </span>
-                </div>
-              </div>
-
-              {/* FASE 3: SELECTOR DE PAGADOR RÁPIDO (1 TOQUE CON EL PULGAR) */}
-              <div className="flex items-center gap-1.5 mt-2 bg-slate-200/60 p-1 rounded-xl">
-                {[
-                  { id: 'TODOS', label: 'Todos', count: resumenHistorial.totalServicios },
-                  { id: 'CHOFER', label: '🔧 Chofer', count: resumenHistorial.countChofer },
-                  { id: 'AYUDANTE', label: '🚌 Ruta (Ayud.)', count: resumenHistorial.countAyudante },
-                  { id: 'SOCIO', label: '👤 Socio', count: resumenHistorial.countSocio },
-                ].map(tab => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setFiltroPagadorHistorial(tab.id as any)}
-                    className={`flex-1 py-1 px-1.5 rounded-lg text-[10px] font-black transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                      filtroPagadorHistorial === tab.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    <span className="opacity-70 font-mono text-[9px]">({tab.count})</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* FASE 2: BARRA DE BÚSQUEDA Y FILTRADO OFFLINE (ZERO LATENCY) */}
-            <div className="p-3 bg-slate-50 border-b border-slate-200/80 space-y-2 shrink-0">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <Input
-                  type="text"
-                  value={busquedaHistorial}
-                  onChange={e => setBusquedaHistorial(e.target.value)}
-                  placeholder="Buscar por repuesto, aceite, taller, factura..."
-                  className="pl-9 pr-8 h-9 text-xs bg-white rounded-xl border-slate-300 font-medium placeholder:text-slate-400"
-                />
-                {busquedaHistorial.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setBusquedaHistorial('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 text-slate-600 hover:bg-slate-300 flex items-center justify-center text-xs cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-
-              {/* Chips de Categorías / Estaciones de Taller */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar text-xs">
-                {[
-                  { id: 'TODAS', label: 'Todos', icon: '📋', count: historialParadas.length },
-                  { id: 'ARREGLOS', label: 'Arreglos / Novedades', icon: '🔧' },
-                  { id: 'LUBRICADORA', label: 'Aceite / Filtros', icon: '🛢️' },
-                  { id: 'FRENOS', label: 'Frenos y Zapatas', icon: '🛑' },
-                  { id: 'AIRE', label: 'Aire y Toberas', icon: '💨' },
-                  { id: 'LLANTAS', label: 'Llantas / Alineación', icon: '🛞' },
-                  { id: 'MAYOR', label: 'Taller Mayor', icon: '🛠️' },
-                ].map(chip => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setFiltroEstacionHistorial(chip.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 transition-all flex items-center gap-1 cursor-pointer border ${
-                      filtroEstacionHistorial === chip.id
-                        ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{chip.icon}</span>
-                    <span>{chip.label}</span>
-                    {chip.count !== undefined && (
-                      <span className="opacity-70 font-mono text-[9px]">({chip.count})</span>
-                    )}
-                  </button>
-                ))}
-              </div>
-
-              {/* Indicador de resultados */}
-              <div className="flex items-center justify-between text-[10px] text-slate-500 font-bold px-0.5 pt-0.5">
-                <span>
-                  Mostrando <strong className="text-slate-900">{paradasFiltradas.length}</strong> de {historialParadas.length} servicios
-                </span>
-                <span className="text-emerald-700 font-extrabold flex items-center gap-1">
-                  <span>↓</span> Más reciente primero
-                </span>
-              </div>
-            </div>
-
-            {/* Lista Cronológica Scrollable */}
-            <div className="p-3 sm:p-4 overflow-y-auto space-y-2.5 flex-1">
-              {paradasFiltradas.length === 0 ? (
-                <div className="text-center py-10 px-4 space-y-2">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
-                    {historialParadas.length === 0 ? (
-                      <History className="w-6 h-6" />
-                    ) : (
-                      <Search className="w-6 h-6" />
-                    )}
-                  </div>
-                  <p className="text-xs font-bold text-slate-700">
-                    {historialParadas.length === 0
-                      ? 'Sin mantenimientos registrados aún'
-                      : 'No se encontraron mantenimientos'}
-                  </p>
-                  <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                    {historialParadas.length === 0
-                      ? 'Cuando asientes una parada de taller o lubricadora, aparecerá aquí cronológicamente con su odómetro y pagador.'
-                      : `No hay resultados que coincidan con la búsqueda "${busquedaHistorial}" o filtro seleccionado.`}
-                  </p>
-                  {historialParadas.length > 0 && (busquedaHistorial || filtroEstacionHistorial !== 'TODAS' || filtroPagadorHistorial !== 'TODOS') && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setBusquedaHistorial('');
-                        setFiltroEstacionHistorial('TODAS');
-                        setFiltroPagadorHistorial('TODOS');
-                      }}
-                      className="h-8 text-xs font-bold rounded-xl mt-2 cursor-pointer"
-                    >
-                      Limpiar Filtros
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                paradasFiltradas.map((p, idx) => {
-                  const esAyudante = p.pagador === 'AYUDANTE';
-                  const odometroBase = p.odometroServicio && p.odometroServicio > 0 ? p.odometroServicio : (p.odometroKm || 0);
-                  const kmRodados = p.kmRodadosDesdeServicio ?? (odometroBase > 0 ? Math.max(0, kmActual - odometroBase) : 0);
-
-                  return (
-                    <div
-                      key={p.id || idx}
-                      className="p-3 rounded-2xl border border-slate-200/90 bg-white hover:bg-slate-50/70 transition-all space-y-2 shadow-2xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-black text-xs text-slate-900 truncate">
-                              {p.estacionNombre}
-                            </span>
-                            {(() => {
-                              const clasif = determinarTipoMantenimientoExperto(p);
-                              return (
-                                <span className={`text-[9px] px-1.5 py-0.2 rounded-md border flex items-center gap-1 ${clasif.badgeClass}`}>
-                                  <span>{clasif.icono}</span>
-                                  <span>{clasif.tipo}</span>
-                                </span>
-                              );
-                            })()}
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono border border-slate-200">
-                              {odometroBase.toLocaleString()} km
-                            </span>
-                            {kmRodados > 0 ? (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100/80 text-amber-900 border border-amber-200 font-mono">
-                                Hace {kmRodados.toLocaleString()} km
-                              </span>
-                            ) : (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                En este odómetro
-                              </span>
-                            )}
-                            {p.esRetroactivo && (
-                              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
-                                ⏱️ Regularizado
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-600 flex-wrap">
-                            <span className="flex items-center gap-1 font-medium">
-                              <Building2 className="w-3 h-3 text-slate-400 shrink-0" />
-                              <strong className="text-slate-800">{p.taller || 'Taller sin nombre'}</strong>
-                            </span>
-                            {p.factura && (
-                              <span className="font-mono text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded-md border border-slate-200 text-[10px]">
-                                Fac: {p.factura}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Detalle preciso del trabajo realizado o repuestos cambiados */}
-                          {p.detalleTrabajo && (
-                            <div className="mt-1 p-2 rounded-xl bg-slate-50 border border-slate-200/90 text-[11px] text-slate-800 leading-snug">
-                              <span className="font-extrabold text-slate-900 block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">
-                                🔧 Trabajo / Repuestos:
-                              </span>
-                              <span className="font-semibold text-slate-800">
-                                {p.detalleTrabajo}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Chips o repuestos asociados si existen */}
-                          {p.itemsRealizados && p.itemsRealizados.length > 0 && !p.detalleTrabajo && (
-                            <div className="flex items-center gap-1 flex-wrap mt-1.5">
-                              {p.itemsRealizados.slice(0, 6).map((nombreItem, i) => (
-                                <span
-                                  key={i}
-                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 flex items-center gap-0.5"
-                                >
-                                  <span>✓</span> {nombreItem}
-                                </span>
-                              ))}
-                              {p.itemsRealizados.length > 6 && (
-                                <span className="text-[9px] text-slate-400 font-bold">
-                                  +{p.itemsRealizados.length - 6} más
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Fallback para códigos de catálogo si no tiene detalleTrabajo ni itemsRealizados */}
-                          {!p.detalleTrabajo && (!p.itemsRealizados || p.itemsRealizados.length === 0) && p.codigosMantenimiento && p.codigosMantenimiento.length > 0 && (
-                            <div className="flex items-center gap-1 flex-wrap mt-1.5">
-                              {p.codigosMantenimiento.slice(0, 5).map((cod) => {
-                                const matchedItem = items.find(it => it.codigo === cod);
-                                const nombreCorto = matchedItem?.nombre || cod.replace('MNT-', '');
-                                return (
-                                  <span
-                                    key={cod}
-                                    className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-slate-100 text-slate-600 border border-slate-200"
-                                  >
-                                    ✓ {nombreCorto}
-                                  </span>
-                                );
-                              })}
-                              {p.codigosMantenimiento.length > 5 && (
-                                <span className="text-[9px] text-slate-400 font-bold">
-                                  +{p.codigosMantenimiento.length - 5} más
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Costo total */}
-                        <div className="text-right shrink-0">
-                          <span className="text-sm font-black text-slate-900 block font-mono">
-                            ${(p.costoTotal || 0).toFixed(2)}
-                          </span>
-                          <span className="text-[9px] font-bold text-slate-400 block">
-                            {p.fecha}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Barra de Modalidad / Quién pagó */}
-                      <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                        {p.pagador === 'CHOFER' || p.costoTotal === 0 ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-orange-100 text-orange-950 border border-orange-200 flex items-center gap-1">
-                            <span>🔧</span>
-                            <span>Conductor (Mano de obra / Novedad en ruta)</span>
-                          </span>
-                        ) : esAyudante ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-blue-100 text-blue-900 border border-blue-200 flex items-center gap-1">
-                            <span>🚌</span>
-                            <span>Cubierto en Ruta por Ayudante</span>
-                            {p.descontadoEnVT && (
-                              <span className="text-[9px] text-blue-700 font-semibold">• Descontado en VT</span>
-                            )}
-                          </span>
-                        ) : p.socioModalidad === 'TRANSFERENCIA_TOTAL' ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-200 flex items-center gap-1">
-                            <span>👤</span>
-                            <span>Pagado por Socio (Transferencia 100%)</span>
-                          </span>
-                        ) : p.socioModalidad === 'TRANSFERENCIA_PARCIAL' ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-200 flex items-center gap-1">
-                            <span>👤</span>
-                            <span>Socio: Anticipo ${(p.socioMontoTransferido || 0).toFixed(2)} • Saldo: ${(p.socioSaldoPendiente || 0).toFixed(2)}</span>
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-rose-100 text-rose-900 border border-rose-200 flex items-center gap-1">
-                            <span>👤</span>
-                            <span>Socio: Crédito Fiado • Deuda: ${(p.socioSaldoPendiente || p.costoTotal || 0).toFixed(2)}</span>
-                          </span>
-                        )}
-
-                        <span className="text-[9px] text-slate-400 font-medium">
-                          {p.createdAt ? new Date(p.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* FASE 3: Pie del Modal con botón táctil ergonómico de 48px para el pulgar */}
-            <div className="p-3 border-t border-slate-200/80 bg-slate-50/80 rounded-b-3xl shrink-0">
-              <Button
-                type="button"
-                onClick={() => setIsHistorialModalOpen(false)}
-                className="w-full h-12 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs cursor-pointer shadow-md active:scale-[0.99] transition-transform"
-              >
-                Cerrar Historial
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+{/* MODAL UNIFICADO DE HISTORIAL DE MANTENIMIENTOS, HOJA DE VIDA Y PDF (v3.61.92) */}
+      <MantenimientoHistorialModal
+        isOpen={isHistorialModalOpen}
+        onClose={() => setIsHistorialModalOpen(false)}
+        busId={activeBusId}
+        disco={disco}
+        busPlaca={currentBus?.placa}
+        kmActual={kmActual}
+        paradas={historialParadas}
+        onSincronizar={ejecutarSincronizacionManual}
+        isSyncing={isSyncingManual}
+        onParadasUpdated={() => setHistorialParadas(getParadasPagoByBus(activeBusId))}
+      />
 
       {/* ========================================================================= */}
       {/* MODAL BOTTOM-SHEET: NOVEDAD O ARREGLO RÁPIDO FUERA DE CATÁLOGO (v3.60.12)  */}

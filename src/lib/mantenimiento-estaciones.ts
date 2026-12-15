@@ -1692,7 +1692,7 @@ export function saveBusIntervaloOverride(busId: string, codigo: string, interval
  *   lo calibra a un desgaste saludable de fábrica (20% transcurrido, 80% vida útil restante).
  * - Persiste en rg_mantenimientos_v2_${busId} de forma transparente sin interacción del usuario.
  */
-function matchCodigoPorDescripcion(
+export function matchCodigoPorDescripcion(
   codigo: string | undefined,
   textoRaw: string,
   codigosEnTexto: string[]
@@ -1780,11 +1780,23 @@ function matchCodigoPorDescripcion(
     case 'MNT-BRONCES-SINCRONIZADOS':
       return d.includes('bronce') || d.includes('sincronizado') || d.includes('palillo');
     case 'MNT-MNT-CAJA':
-      return d.includes('overhaul') || d.includes('reparación mayor de caja');
+      return d.includes('overhaul') || d.includes('reparación mayor de caja') || d.includes('reparacion mayor de caja');
+    case 'MNT-MNT-CORONA':
+      return (d.includes('mantenimiento') || d.includes('reparación') || d.includes('reparacion')) && d.includes('corona');
+    case 'MNT-KIT-EMBRAGUE':
     case 'MNT-EMBRAGUE':
-      return d.includes('embrague') || d.includes('disco de clutch') || d.includes('prensa');
+      return d.includes('embrague') || d.includes('disco de clutch') || d.includes('prensa') || d.includes('exedy');
+    case 'MNT-VALVULAS-TOBERAS':
     case 'MNT-CALIBRACION-VALVULAS':
-      return d.includes('válvula') || d.includes('valvula') || d.includes('balancín');
+      return d.includes('válvula') || d.includes('valvula') || d.includes('tobera') || d.includes('balancín');
+    case 'MNT-BANDAS-MOTOR':
+      return d.includes('banda') && (d.includes('motor') || d.includes('alternador') || d.includes('ventilador'));
+    case 'MNT-TERMOSTATO-MOT':
+      return d.includes('termostato');
+    case 'MNT-CHAPAS-MOTOR':
+      return d.includes('chapa') || d.includes('metales de motor') || d.includes('biela') || d.includes('bancada');
+    case 'MNT-MUELLES-BUJES':
+      return d.includes('muelle') || d.includes('buje') || d.includes('paquete de resorte');
     case 'MNT-INYECTOR-BOMBA':
       return d.includes('inyector');
     case 'MNT-MNT-MOTOR':
@@ -1792,15 +1804,19 @@ function matchCodigoPorDescripcion(
     case 'MNT-AIRE-ACONDICIONADO':
       return d.includes('aire acondicionado') || d.includes('a/c') || d.includes('clima') || d.includes('compresor') || d.includes('gas r134a');
     case 'MNT-ROTACION-BATERIAS':
-      return d.includes('rotación') && d.includes('bater');
+      return (d.includes('rotación') || d.includes('rotacion')) && d.includes('bater');
+    case 'MNT-BATERIAS-PAR':
+      return d.includes('bater') && (d.includes('par') || d.includes('renovación') || d.includes('renovacion') || d.includes('cambio') || d.includes('nueva'));
     case 'MNT-ALTERNADOR-ARRANCADOR':
       return d.includes('alternador') || d.includes('arrancador') || d.includes('carbones');
+    case 'MNT-RADIADOR-COOLANT':
     case 'MNT-REFRIGERANTE-RADIADOR':
-      return d.includes('refrigerante') || d.includes('radiador') || d.includes('coolant');
+      return d.includes('refrigerante') || d.includes('radiador') || d.includes('coolant') || d.includes('intercooler');
+    case 'MNT-ALINEACION-LLANTAS':
     case 'MNT-ALINEACION-DIRECCION':
       return d.includes('alineación') || d.includes('alineacion') || d.includes('convergencia');
     case 'MNT-ROTACION-LLANTAS':
-      return d.includes('rotación') && d.includes('llanta');
+      return (d.includes('rotación') || d.includes('rotacion')) && d.includes('llanta');
     case 'MNT-LLANTAS-DELANTERAS':
       return d.includes('llanta') && d.includes('delanter');
     case 'MNT-LLANTAS-POSTERIORES':

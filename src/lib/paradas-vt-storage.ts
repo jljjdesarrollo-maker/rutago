@@ -276,6 +276,38 @@ export function recordDeletedParadaId(id: string): void {
  * Resuelve el odómetro histórico real de un gasto de mantenimiento sin contaminarlo
  * con el odómetro actual del bus cuando el comprobante no trae "(Km ...)" escrito.
  */
+export function extractLlantasPiezasFromText(text: string): PiezaRepuestoItem[] {
+  if (!text) return [];
+  const regex = /\[LLANTAS:(\d+)\|([A-Z_]+)\|([A-Z_]+)\]/gi;
+  const piezas: PiezaRepuestoItem[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const qty = Math.max(1, parseInt(match[1], 10) || 1);
+    const tipo = (match[2] || 'NUEVA').toUpperCase();
+    const eje = (match[3] || 'GENERAL').toUpperCase();
+    const tipoLabel =
+      tipo === 'REENCAUCHE'
+        ? 'Reencauche'
+        : tipo === 'USADA'
+        ? 'Llanta usada'
+        : 'Llanta nueva';
+    const ejeLabel =
+      eje === 'DELANTERO'
+        ? 'Eje Delantero'
+        : eje === 'POSTERIOR'
+        ? 'Eje Posterior'
+        : eje === 'AMBOS'
+        ? 'Ambos Ejes'
+        : 'Sin eje';
+    piezas.push({
+      descripcion: `${qty}x ${tipoLabel} (${ejeLabel})`,
+      esOriginal: tipo === 'NUEVA',
+      marca: tipoLabel,
+    });
+  }
+  return piezas;
+}
+
 export function resolveHistoricalOdometerForExpense(
   exp: { busId?: string; expenseDate?: string; description?: string; notes?: string; comprobanteRef?: string } | null | undefined,
   fallbackBusId?: string,
@@ -595,22 +627,29 @@ export function syncRetroactiveParadasFromExpenses(busId?: string, kmPorFecha?: 
       const codigosMantenimiento = extractMaintenanceCodesFromText(textoBuscarKm);
       const odoKm = resolveHistoricalOdometerForExpense(exp, busId, kmPorFecha);
 
-      // Deducir pagador y modalidades
+      // Deducir pagador y modalidades sin absorber garantías de taller ($0) ni arreglos pagados por Ayudante/Socio
+      const esHistoricoRutaLiquidado =
+        desc.includes('[histórico ruta liquidado') ||
+        desc.includes('[historico ruta liquidado') ||
+        exp.descontadoEnRuta === true;
+
       const esDeChofer =
         exp.origenPago === 'CHOFER' ||
         exp.id.startsWith('parada-chofer-') ||
-        exp.id.startsWith('gasto-arreglo-') ||
-        exp.id.startsWith('parada-arreglo-') ||
-        desc.includes('chofer') ||
-        desc.includes('conductor') ||
-        desc.includes('mano de obra propia') ||
-        desc.includes('mano de obra') ||
-        (Number(exp.totalAmount) === 0 && Number(exp.paidAmount) === 0);
+        (exp.origenPago !== 'SOCIO_DIRECTO' &&
+          exp.origenPago !== 'AYUDANTE_RUTA' &&
+          !esHistoricoRutaLiquidado &&
+          (desc.includes('[sin costo / chofer]') ||
+            desc.includes('mano de obra propia') ||
+            ((desc.includes('chofer') || desc.includes('conductor')) && !desc.includes('revisión / garantía') && !desc.includes('revision / garantia')) ||
+            (Number(exp.totalAmount) === 0 && Number(exp.paidAmount) === 0 && !desc.includes('garant') && !desc.includes('taller'))));
 
       const esPagadoPorAyudante =
         !esDeChofer &&
-        exp.paymentMethod === 'EFECTIVO' &&
-        (desc.includes('ayudante') || desc.includes('ruta') || notas.includes('ayudante') || exp.origenPago === 'AYUDANTE_RUTA');
+        (exp.origenPago === 'AYUDANTE_RUTA' ||
+          esHistoricoRutaLiquidado ||
+          (exp.paymentMethod === 'EFECTIVO' &&
+            (desc.includes('ayudante') || desc.includes('ruta') || notas.includes('ayudante'))));
 
       const pagador: ParadaPagador = esDeChofer ? 'CHOFER' : (esPagadoPorAyudante ? 'AYUDANTE' : 'SOCIO');
 
@@ -653,7 +692,7 @@ export function syncRetroactiveParadasFromExpenses(busId?: string, kmPorFecha?: 
         ownerExpenseId: exp.id,
         detalleTrabajo,
         impresionesGenerales: exp.impresionesGenerales,
-        piezasRepuesto: exp.piezasRepuesto,
+        piezasRepuesto: Array.isArray(exp.piezasRepuesto) && exp.piezasRepuesto.length > 0 ? exp.piezasRepuesto : extractLlantasPiezasFromText(textoBuscarKm),
         costoManoObra: exp.costoManoObra,
         duracionKmAnterior: exp.duracionKmAnterior,
         diasDesdeAnterior: exp.diasDesdeAnterior,
@@ -1055,6 +1094,64 @@ export function updateParadaPagoAbono(expenseId: string, montoAbono: number): vo
     }
   } catch (err) {
     console.error('Error actualizando abono en parada técnica:', err);
+  }
+}
+
+
+/**
+ * Actualiza detalles técnicos de una parada en almacenamiento local (para "Aclarar detalle")
+ * sin modificar los montos contables ni saldos pendientes.
+ */
+export function updateParadaDetalleLocal(
+  paradaId: string,
+  updates: Partial<
+    Pick<
+      ParadaPagoRegistro,
+      | 'detalleTrabajo'
+      | 'codigosMantenimiento'
+      | 'itemsRealizados'
+      | 'piezasRepuesto'
+      | 'impresionesGenerales'
+      | 'odometroKm'
+      | 'odometroServicio'
+      | 'taller'
+      | 'factura'
+      | 'notas'
+    >
+  >
+): ParadaPagoRegistro | null {
+  if (typeof window === 'undefined' || !paradaId) return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_PARADAS_KEY);
+    if (!raw) return null;
+    const list: ParadaPagoRegistro[] = JSON.parse(raw);
+    const idx = list.findIndex((p) => p.id === paradaId);
+    if (idx === -1) return null;
+    const prev = list[idx];
+    const nextOdo =
+      typeof updates.odometroServicio === 'number' && updates.odometroServicio > 0
+        ? Math.round(updates.odometroServicio)
+        : typeof updates.odometroKm === 'number' && updates.odometroKm > 0
+        ? Math.round(updates.odometroKm)
+        : prev.odometroServicio || prev.odometroKm;
+
+    const updatedItem: ParadaPagoRegistro = {
+      ...prev,
+      ...updates,
+      odometroKm: nextOdo,
+      odometroServicio: nextOdo > 0 ? nextOdo : prev.odometroServicio,
+    };
+    list[idx] = updatedItem;
+    localStorage.setItem(STORAGE_PARADAS_KEY, JSON.stringify(list));
+    window.dispatchEvent(
+      new CustomEvent('rg_paradas_pago_updated', {
+        detail: { busId: updatedItem.busId, paradaId, updatedDetalle: true },
+      })
+    );
+    return updatedItem;
+  } catch (err) {
+    console.error('Error actualizando detalle técnico de parada:', err);
+    return null;
   }
 }
 

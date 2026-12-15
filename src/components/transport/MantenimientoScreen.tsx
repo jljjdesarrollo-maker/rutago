@@ -39,6 +39,7 @@ import {
   Edit2,
   WifiOff,
   Loader2,
+  History,
 } from 'lucide-react';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus';
 import { Button } from '@/components/ui/button';
@@ -54,6 +55,7 @@ import { MantenimientoOdometroCard } from './mantenimiento/MantenimientoOdometro
 import { MantenimientoPoliticasModal } from './mantenimiento/MantenimientoPoliticasModal';
 import { MantenimientoAjusteRapidoModal } from './mantenimiento/MantenimientoAjusteRapidoModal';
 import { MantenimientoEstacionesModal } from './mantenimiento/MantenimientoEstacionesModal';
+import { MantenimientoHistorialModal } from './mantenimiento/MantenimientoHistorialModal';
 import { getAllBuses, getActiveBusId, getLatestBusOdometer, saveBusOdometer, setActiveBus, subscribeToActiveBus, subscribeToBusOdometer, syncBusOdometerWithServer, INITIAL_PILOT_BUS } from '@/lib/fleet-storage';
 import {
   saveOwnerExpense,
@@ -722,6 +724,8 @@ export function MantenimientoScreen({
   const [isSubmittingAbono, setIsSubmittingAbono] = useState(false);
   const [seccionCarteraColapsada, setSeccionCarteraColapsada] = useState(false);
   const [seccionParadasColapsada, setSeccionParadasColapsada] = useState(false);
+  const [isHistorialModalOpen, setIsHistorialModalOpen] = useState(false);
+  const [verTodasParadasInline, setVerTodasParadasInline] = useState(false);
 
   // FASE B: Modal de confirmación para anulación/eliminación en cascada de parada técnica
   const [paradaParaEliminar, setParadaParaEliminar] = useState<ParadaPagoRegistro | null>(null);
@@ -2805,7 +2809,16 @@ export function MantenimientoScreen({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setIsHistorialModalOpen(true)}
+                className="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-[10px] font-black transition-all flex items-center gap-1 border border-amber-300 cursor-pointer shadow-2xs"
+                title="Abrir Historial Cronológico, Hoja de Vida por Componente y Exportación PDF"
+              >
+                <History className="w-3 h-3 text-amber-800" />
+                <span>Historial Completo y PDF</span>
+              </button>
               {paradasTallerHistorial.length > 0 && (
                 <button
                   type="button"
@@ -2835,7 +2848,7 @@ export function MantenimientoScreen({
                 </p>
               ) : (
                 <div className="flex flex-col gap-2 max-h-72 overflow-y-auto pr-1">
-                  {paradasTallerHistorial.slice(0, 10).map(p => {
+                  {(verTodasParadasInline ? paradasTallerHistorial : paradasTallerHistorial.slice(0, 15)).map(p => {
                     const esAyudante = p.pagador === 'AYUDANTE';
                     const tieneSaldo = (Number(p.socioSaldoPendiente) || 0) > 0;
                     const odoKmVal = Number(p.odometroKm) || 0;
@@ -3018,6 +3031,17 @@ export function MantenimientoScreen({
                     );
                   })}
                 </div>
+              )}
+              {paradasTallerHistorial.length > 15 && (
+                <button
+                  type="button"
+                  onClick={() => setVerTodasParadasInline(v => !v)}
+                  className="w-full py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  {verTodasParadasInline
+                    ? 'Mostrar solo los últimos 15'
+                    : `Ver todos los ${paradasTallerHistorial.length} registros aquí`}
+                </button>
               )}
             </>
           )}
@@ -4742,6 +4766,20 @@ export function MantenimientoScreen({
           </div>
         </div>
       )}
+
+      {/* MODAL UNIFICADO DE HISTORIAL CRONOLÓGICO, HOJA DE VIDA Y PDF (v3.61.92) */}
+      <MantenimientoHistorialModal
+        isOpen={isHistorialModalOpen}
+        onClose={() => setIsHistorialModalOpen(false)}
+        busId={activeBusId}
+        disco={activeBusDisco}
+        busPlaca={activeBusPlaca}
+        kmActual={kmActual}
+        paradas={paradasTallerHistorial}
+        puedeAnular={true}
+        onSolicitarAnular={(p) => setParadaParaEliminar(p)}
+        onParadasUpdated={() => recargarCarteraYParadas()}
+      />
 
     </div>
   );
