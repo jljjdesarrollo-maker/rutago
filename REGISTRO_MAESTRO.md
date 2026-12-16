@@ -7320,3 +7320,15 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **ESLint:** 0 errores en los 8 archivos creados/intervenidos.
   - **Build de Producción (`next build`):** Compilación exitosa sin errores (`v3.61.93`, caché PWA `rutago-v3.4`).
   - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.93.md`.
+
+---
+
+### 🔄 51. Nivelación y Sincronización de Rama de Pruebas (`staging`) a Producción (`v3.61.93`)
+* **Fecha:** 2026-12-16
+* **Estado:** 🟢 **SINCRONIZADO Y DESPLEGADO EN `main` Y `staging`**
+* **Contexto y Diagnóstico Previo:**
+  - La rama de pruebas `staging` se encontraba en `v3.61.82` (commit `145061c`), **21 commits por detrás** de `main` (`v3.61.93`, commit `ffc2c14`), con **0 commits propios pendientes** y **0 cambios en `prisma/`** (sin migraciones SQL requeridas sobre `rutago-staging-db`).
+* **Acciones Realizadas:**
+  1. Verificada la continuidad del aislamiento de entorno (`src/lib/db.ts` priorizando `STAGING_POSTGRES_URL` / `STAGING_PRISMA_DATABASE_URL` y `src/components/common/EnvironmentBanner.tsx` mostrando el banner `[ 🧪 SIMULADOR ]`).
+  2. Documentada la nivelación en `REGISTRO_MAESTRO.md` y sincronizadas las ramas `main` y `staging` mediante avance rápido limpio (fast-forward) hacia `v3.61.93`.
+  3. Publicación en `origin/main` y `origin/staging` para disparar el despliegue automático de la versión `v3.61.93` en el entorno de pruebas (`staging`) en Vercel.
