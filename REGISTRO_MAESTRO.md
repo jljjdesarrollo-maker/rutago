@@ -7279,3 +7279,38 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Corrección UX de Búsqueda y Filtros (`MantenimientoHistorialModal.tsx`):**
     - Se detectó que al quedar activo el filtro `Por aclarar` (sin coincidencias en buses con registros ya claros), el resto de controles (`Todo / 1M / 3M / 6M`, pagador, búsqueda y cierre/reapertura del modal) mantenían `Por aclarar` activo bloqueando la vista en `0`.
     - Solución aplicada: reinicio automático de filtros al abrir el modal, conteos visibles en cada chip (`Todos (N)`, `Por aclarar (N)`), botón `Limpiar filtros` en barra y estado vacío, botón `X` en buscador, búsqueda sin tildes incluyendo `detalleTrabajo`, `itemsRealizados`, `piezasRepuesto` y códigos `[MNT-...]`, y layout `flex-wrap` sin ocultar filtros tras scroll horizontal.
+
+---
+
+### 📋 50. Planificación por Fases: Registro Rápido de Efectivo Entregado por Oficinas (Vilcabamba / Malacatos) y Actualización de Caja Común (v3.61.93)
+* **Fecha:** 2026-12-16
+* **Versión Planeada:** `v3.61.93`
+* **Estado:** 🟡 **PLAN APROBADO EN DISEÑO — PENDIENTE DE AUTORIZACIÓN PARA IMPLEMENTAR**
+* **Contexto Operativo y Auditoría Previa:**
+  - En las oficinas de **Vilcabamba** y **Malacatos** aún no opera Caja Común sistematizada (a diferencia de Oficina Loja). Las secretarias venden en talonario manual (1–5 boletos habituales; 15–25 en feriados/fines de semana) y entregan el **efectivo físico** al ayudante.
+  - Si no se registra ese efectivo, el **Arqueo Ciego** arroja diferencia contra lo contado; pero digitar boleto por boleto en ruta quita tiempo, y usar el campo manual genérico de `TicketScreen` generaría 5 problemas detectados en auditoría: (1) impresión Bluetooth innecesaria, (2) riesgo de activar *Viaje Gratis* en `$0.00`, (3) falsas alertas antifraude en `VentasReviewScreen` (`cobrado > $10` o `<= 4 seg`), (4) distorsión del conteo de pasajeros, y (5) mezcla con ventas en carretera.
+  - Adicionalmente, en Vilcabamba y Malacatos ocurren ocasionalmente ventas por **transferencia / cuenta bancaria**, cuyo monto **no se entrega al ayudante** sino que va directamente a **Caja Común** (pudiendo coexistir efectivo en mano y transferencia en la misma parada de oficina).
+  - **Ventana real de paso por ruta (17 a 20 minutos entre Vilcabamba y Malacatos):**
+    - `Loja - El Tambo` (ida/vuelta): solo pasa por **Oficina Malacatos** (no pasa por Vilcabamba).
+    - `Loja - Vilcabamba` (ida): pasa por **Oficina Malacatos** (Oficina Loja va a Caja Común al cierre).
+    - `Vilcabamba - Loja` (vuelta): recibe efectivo en **Oficina Vilcabamba** al salir y **17–20 min después** pasa por **Oficina Malacatos** mientras cobra boletos en carretera.
+    - `Yangana`, `Zahuayco`, `La Elvira` (ida/vuelta): pasan por **Oficina Malacatos** y **Oficina Vilcabamba** en su orden respectivo de recorrido.
+* **Arquitectura Acordada ("Una responsabilidad por pantalla"):**
+  1. **Efectivo recibido en oficina (Vilcabamba / Malacatos) → Botón `Oficina` en `TicketScreen`:** solo efectivo entregado en mano al ayudante; suma directo al `totalSistema` del Arqueo Ciego; **NO imprime** ticket Bluetooth y **NO participa** en *Viaje Gratis*.
+  2. **Caja Común / Transferencias bancarias → Mismo modal único previo a `ArqueoScreen` (`FrecuenciaSelector`):** unifica Oficina Loja y ventas por transferencia bancaria de Vilcabamba/Malacatos (dinero no entregado en efectivo al ayudante), evitando duplicar conceptos en dos pantallas.
+  3. **Control Anti-Olvido y Arqueo Ciego estricto:** tras registrar una oficina, su botón cambia a estado `✓ Registrada (HH:MM · N bol.)` **sin mostrar el monto en `$`** después de guardar (el monto se confirma en grande antes de guardar y en el flash de 2 seg). Si el ayudante intenta registrar de nuevo la misma oficina (por olvido o por un adicional real), aparece `+ Agregar adicional` con confirmación explícita obligatoria antes de permitir el ingreso extra.
+* **Plan de Implementación por Fases (`v3.61.93`):**
+  1. **Fase 1 — Helper de Oficinas por Ruta y Conteo de Boletos (`src/lib/oficinas-venta-helper.ts`):**
+     - Matriz pura `getOficinasEfectivoPorRuta(ruta, direccion)` respetando el orden real de paso y excluyendo Vilcabamba en `El Tambo` y en salida `Loja → Vilcabamba`.
+     - Helpers puros para formateo de etiqueta (`Oficina Vilcabamba (4 bol.)`, `Oficina Vilcabamba · Adicional (2 bol.)`), detección (`isVentaOficina`) y extracción del número real de boletos (`getBoletosCountFromVenta`), manteniendo `pasajeroTipo: "oficina"` sin requerir migración de esquema Prisma.
+  2. **Fase 2 — Interfaz en Ruta, Modal Rápido y Candado Anti-Olvido (`src/components/transport/TicketScreen.tsx`):**
+     - Pestaña/botón compacto `Oficina` junto a `Paradas` / `Intermedios` (visible en rutas que pasan por Malacatos o Vilcabamba).
+     - Modal rápido con aviso *"Solo efectivo entregado en mano"*, input grande `$ Monto recibido` y selector opcional `N° Boletos` (`[1][2][3][4][5]` + numérico para feriados).
+     - Estado visual `✓ Registrada (HH:MM · N bol.)` (sin monto en `$`), botón `+ Agregar adicional` con diálogo de confirmación explícito, bloqueo anti doble-toque (`submitLockRef`), guardado atómico sin impresión ni *Viaje Gratis*.
+  3. **Fase 3 — Conteo Real en Arqueos y Claridad en Caja Común (`ArqueoScreen.tsx`, `ArqueoGeneralScreen.tsx`, `FrecuenciaSelector.tsx`):**
+     - Integrar `getBoletosCountFromVenta` en `ArqueoScreen` y `ArqueoGeneralScreen` para reflejar el conteo real de pasajeros junto al `totalSistema` ya cuadrado.
+     - Actualizar textos del modal de **Caja Común** en `FrecuenciaSelector.tsx` y guía de `ArqueoScreen.tsx` a **"Caja Común (Oficina / Transferencias)"** aclarando explícitamente que incluye Oficina Loja y transferencias bancarias de Vilcabamba/Malacatos no entregadas en efectivo.
+  4. **Fase 4 — Auditoría sin Falsas Alertas, Pruebas Unitarias y Versionado (`VentasReviewScreen.tsx`, `tests/oficinas-venta.test.ts`, `package.json`, `HomeScreenVT.tsx`, `public/sw.js`):**
+     - En `VentasReviewScreen.tsx`, etiquetar registros de oficina con badge `Ventanilla Efectivo`, contabilizar boletos reales con `getBoletosCountFromVenta` y excluirlos de alertas antifraude `cobrado > $10`.
+     - Crear suite `tests/oficinas-venta.test.ts` validando matriz por ruta/sentido, conteo de boletos, adicionales y exclusión de alertas.
+     - Actualizar versión a `v3.61.93` y caché PWA tras validar ESLint y `bun test tests/`.
