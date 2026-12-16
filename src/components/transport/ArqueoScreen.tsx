@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { type FrecuenciaEstado, type VTSession } from './types-boletos';
 import { getVentasByFrecuencia, countVentasPendientes, syncVentasSilencioso } from '@/lib/indexeddb';
+import { sumBoletosFromVentas, isVentaOficina } from '@/lib/oficinas-venta-helper';
 import { type ConnectionInfo } from '@/hooks/use-connection';
 import { DollarSign, Check, ChevronLeft, AlertTriangle, TrendingDown, TrendingUp, Equal, ArrowRight, RefreshCw, WifiOff, CheckCircle, ShieldCheck, EyeOff } from 'lucide-react';
 
@@ -36,7 +37,8 @@ export function ArqueoScreen({ session, estado, connection, esUltima, onArqueoCo
   useEffect(() => { loadVentas(); }, [loadVentas]);
 
   const totalSistema = ventas.reduce((sum, v) => sum + v.cobrado, 0);
-  const enteros = ventas.filter(v => v.pasajeroTipo !== 'media').length;
+  const totalBoletosReales = sumBoletosFromVentas(ventas);
+  const enteros = ventas.filter(v => v.pasajeroTipo !== 'media' && !isVentaOficina(v)).length;
   const medias = ventas.filter(v => v.pasajeroTipo === 'media').length;
   // Permitir NaN temporalmente mientras escribe (evita parpadeo)
   const efectivoRaw = parseFloat(efectivo);
@@ -71,7 +73,7 @@ export function ArqueoScreen({ session, estado, connection, esUltima, onArqueoCo
             all[idx].estado = 'cerrada';
             all[idx].arqueoEfectivo = efectivoNum;
             all[idx].arqueoSistema = totalSistema;
-            all[idx].arqueoBoletos = ventas.length;
+            all[idx].arqueoBoletos = totalBoletosReales;
             all[idx].arqueoDiferencia = diferencia;
             all[idx].arqueoFecha = new Date().toISOString();
             // Preserve caja común data
@@ -265,8 +267,8 @@ export function ArqueoScreen({ session, estado, connection, esUltima, onArqueoCo
         {/* Caja Común (Oficina Loja) — Información de Guía */}
         {cajaComunCount > 0 && cajaComunMonto > 0 && (
           <div className="bg-purple-50 rounded-2xl border border-purple-200 p-4 shadow-sm">
-            <h3 className="font-bold text-purple-900 mb-1 text-xs uppercase tracking-wide">Caja Común (Boletería Terminal Loja)</h3>
-            <p className="text-[11px] text-purple-700 mb-2">Boletos vendidos en ventanilla (valor retenido en oficina, no sumado a tu efectivo en mano):</p>
+            <h3 className="font-bold text-purple-900 mb-1 text-xs uppercase tracking-wide">Caja Común (Oficina / Transferencias)</h3>
+            <p className="text-[11px] text-purple-700 mb-2">Oficina Loja y transferencias bancarias en Vilcabamba o Malacatos (valor retenido en oficina/cuenta, no sumado a tu efectivo en mano):</p>
             <div className="flex justify-between items-center bg-white/70 p-2.5 rounded-xl border border-purple-200">
               <span className="text-xs text-purple-950 font-bold">{cajaComunCount} boletos emitidos en ventanilla</span>
               <span className="font-black text-base text-purple-900">${cajaComunMonto.toFixed(2)}</span>

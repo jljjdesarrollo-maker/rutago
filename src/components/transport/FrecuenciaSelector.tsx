@@ -807,9 +807,9 @@ export function FrecuenciaSelector({ session, onOpenFrequency, onGoToArqueo, onG
                 </div>
               </div>
 
-              <p className="text-sm font-bold text-[#3A3A3A] mb-2">Caja Comun (Ofi. Loja)</p>
+              <p className="text-sm font-bold text-[#3A3A3A] mb-2">Caja Común (Oficina / Transferencias)</p>
               <p className="text-xs text-purple-700 font-medium mb-3 bg-purple-50 border border-purple-200 rounded-xl p-2.5">
-                Boletos vendidos en ventanilla de Oficina Loja (valor retenido en oficina, no se entrega al ayudante en efectivo).
+                Oficina Loja y transferencias bancarias de Vilcabamba o Malacatos (valor retenido en oficina, no se entrega al ayudante en efectivo).
               </p>
 
               {/* Contador de pasajeros */}

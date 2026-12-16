@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rutago-v3.3';
+const CACHE_NAME = 'rutago-v3.4';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon-192.svg',

@@ -7284,8 +7284,8 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
 
 ### 📋 50. Planificación por Fases: Registro Rápido de Efectivo Entregado por Oficinas (Vilcabamba / Malacatos) y Actualización de Caja Común (v3.61.93)
 * **Fecha:** 2026-12-16
-* **Versión Planeada:** `v3.61.93`
-* **Estado:** 🟡 **PLAN APROBADO EN DISEÑO — PENDIENTE DE AUTORIZACIÓN PARA IMPLEMENTAR**
+* **Versión:** `v3.61.93`
+* **Estado:** 🟢 **IMPLEMENTADO, CERTIFICADO EN PRUEBAS UNITARIAS, ESLINT Y BUILD DE PRODUCCIÓN, DESPLEGADO EN NUBE**
 * **Contexto Operativo y Auditoría Previa:**
   - En las oficinas de **Vilcabamba** y **Malacatos** aún no opera Caja Común sistematizada (a diferencia de Oficina Loja). Las secretarias venden en talonario manual (1–5 boletos habituales; 15–25 en feriados/fines de semana) y entregan el **efectivo físico** al ayudante.
   - Si no se registra ese efectivo, el **Arqueo Ciego** arroja diferencia contra lo contado; pero digitar boleto por boleto en ruta quita tiempo, y usar el campo manual genérico de `TicketScreen` generaría 5 problemas detectados en auditoría: (1) impresión Bluetooth innecesaria, (2) riesgo de activar *Viaje Gratis* en `$0.00`, (3) falsas alertas antifraude en `VentasReviewScreen` (`cobrado > $10` o `<= 4 seg`), (4) distorsión del conteo de pasajeros, y (5) mezcla con ventas en carretera.
@@ -7314,3 +7314,9 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
      - En `VentasReviewScreen.tsx`, etiquetar registros de oficina con badge `Ventanilla Efectivo`, contabilizar boletos reales con `getBoletosCountFromVenta` y excluirlos de alertas antifraude `cobrado > $10`.
      - Crear suite `tests/oficinas-venta.test.ts` validando matriz por ruta/sentido, conteo de boletos, adicionales y exclusión de alertas.
      - Actualizar versión a `v3.61.93` y caché PWA tras validar ESLint y `bun test tests/`.
+
+* **Certificación Técnica (`v3.61.93`):**
+  - **Pruebas Unitarias (`bun test tests/`):** **328 de 328 pruebas aprobadas al 100%** (0 fallos, 2,078 aserciones en 48 archivos, incluyendo 6 nuevas pruebas en `tests/oficinas-venta.test.ts`).
+  - **ESLint:** 0 errores en los 8 archivos creados/intervenidos.
+  - **Build de Producción (`next build`):** Compilación exitosa sin errores (`v3.61.93`, caché PWA `rutago-v3.4`).
+  - **Respaldo en `download/`:** `download/RutaGo_Contexto_Maestro_v3.61.93.md`.

@@ -5,6 +5,7 @@ import { deleteVentasByVT, updateVentasFrecuencia } from '@/lib/indexeddb';
 import { VT_DATA } from '@/lib/seed-vts';
 import { type UserSession } from '@/components/transport/types';
 import { getAllBuses, getActiveBusId, type BusItem } from '@/lib/fleet-storage';
+import { isVentaOficina, getBoletosCountFromVenta } from '@/lib/oficinas-venta-helper';
 import {
   ChevronLeft,
   Search,
@@ -469,7 +470,7 @@ export function VentasReviewScreen({ onBack, currentUser, activeBusId: propActiv
       }
 
       map[key].boletos.push(v);
-      map[key].totalBoletos += 1;
+      map[key].totalBoletos += getBoletosCountFromVenta(v);
       map[key].totalRecaudado += v.cobrado;
     });
 
@@ -496,13 +497,16 @@ export function VentasReviewScreen({ onBack, currentUser, activeBusId: propActiv
       let alertas = 0;
       for (let i = 0; i < frec.boletos.length; i++) {
         const b = frec.boletos[i];
-        if (b.cobrado > 10) alertas++;
-        if (i > 0) {
+        const esOficina = isVentaOficina(b);
+        if (!esOficina && b.cobrado > 10) alertas++;
+        if (i > 0 && !esOficina) {
           const prev = frec.boletos[i - 1];
-          const tPrev = new Date(prev.fechaEmision || prev.createdAt).getTime();
-          const tCurr = new Date(b.fechaEmision || b.createdAt).getTime();
-          if (!isNaN(tPrev) && !isNaN(tCurr) && (tCurr - tPrev) >= 0 && (tCurr - tPrev) <= 4000) {
-            alertas++;
+          if (!isVentaOficina(prev)) {
+            const tPrev = new Date(prev.fechaEmision || prev.createdAt).getTime();
+            const tCurr = new Date(b.fechaEmision || b.createdAt).getTime();
+            if (!isNaN(tPrev) && !isNaN(tCurr) && (tCurr - tPrev) >= 0 && (tCurr - tPrev) <= 4000) {
+              alertas++;
+            }
           }
         }
       }
@@ -590,7 +594,7 @@ export function VentasReviewScreen({ onBack, currentUser, activeBusId: propActiv
   };
 
   // Totales globales del día
-  const totalPasajeros = useMemo(() => ventas.reduce((acc, v) => acc + (selectedVT ? (v.vtCode === selectedVT ? 1 : 0) : 1), 0), [ventas, selectedVT]);
+  const totalPasajeros = useMemo(() => ventas.reduce((acc, v) => acc + (selectedVT ? (v.vtCode === selectedVT ? getBoletosCountFromVenta(v) : 0) : getBoletosCountFromVenta(v)), 0), [ventas, selectedVT]);
   const totalRecaudado = useMemo(() => ventas.reduce((acc, v) => acc + (selectedVT ? (v.vtCode === selectedVT ? v.cobrado : 0) : v.cobrado), 0), [ventas, selectedVT]);
   const totalFrecuencias = frecuenciasAgrupadas.length;
 
@@ -1071,21 +1075,24 @@ export function VentasReviewScreen({ onBack, currentUser, activeBusId: propActiv
                   <div className="divide-y divide-gray-100 bg-white">
                     {frec.boletos.map((b, i) => {
                       const hms = formatExactHMS(b);
+                      const esOficina = isVentaOficina(b);
                       const esMedia = b.pasajeroTipo === 'media';
-                      const isSospechoso = b.cobrado > 10;
+                      const isSospechoso = !esOficina && b.cobrado > 10;
 
                       // Control antifraude: calcular si se emitió en ráfaga (< 5 segs del anterior)
                       let esRafaga = false;
                       let segsDiferencia: number | null = null;
-                      if (i > 0) {
+                      if (i > 0 && !esOficina) {
                         const prev = frec.boletos[i - 1];
-                        const tPrev = new Date(prev.fechaEmision || prev.createdAt).getTime();
-                        const tCurr = new Date(b.fechaEmision || b.createdAt).getTime();
-                        if (!isNaN(tPrev) && !isNaN(tCurr)) {
-                          const diffSecs = Math.round((tCurr - tPrev) / 1000);
-                          if (diffSecs >= 0 && diffSecs <= 4) {
-                            esRafaga = true;
-                            segsDiferencia = diffSecs;
+                        if (!isVentaOficina(prev)) {
+                          const tPrev = new Date(prev.fechaEmision || prev.createdAt).getTime();
+                          const tCurr = new Date(b.fechaEmision || b.createdAt).getTime();
+                          if (!isNaN(tPrev) && !isNaN(tCurr)) {
+                            const diffSecs = Math.round((tCurr - tPrev) / 1000);
+                            if (diffSecs >= 0 && diffSecs <= 4) {
+                              esRafaga = true;
+                              segsDiferencia = diffSecs;
+                            }
                           }
                         }
                       }
@@ -1144,12 +1151,14 @@ export function VentasReviewScreen({ onBack, currentUser, activeBusId: propActiv
                           <div className="w-14 text-center flex-shrink-0">
                             <span
                               className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
-                                esMedia
+                                esOficina
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : esMedia
                                   ? 'bg-blue-100 text-blue-800'
                                   : 'bg-gray-100 text-gray-600'
                               }`}
                             >
-                              {esMedia ? 'Media' : 'Entero'}
+                              {esOficina ? 'Oficina' : esMedia ? 'Media' : 'Entero'}
                             </span>
                           </div>
 

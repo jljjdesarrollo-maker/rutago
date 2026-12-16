@@ -10,7 +10,16 @@ import { saveVenta, saveVentasBatch, getVentasByFrecuencia, type VentaLocal } fr
 import { isBluetoothAvailable, getPrinterDevice, printTicket } from '@/lib/printer';
 import { generateTicketBytes } from '@/lib/ticket-escpos';
 import { type ConnectionInfo } from '@/hooks/use-connection';
-import { Check, User, UserRound, Printer, Bluetooth, Clock, AlertTriangle, ArrowRight } from 'lucide-react';
+import { Check, User, UserRound, Printer, Bluetooth, Clock, AlertTriangle, ArrowRight, Building2, CheckCircle2, Plus, X } from 'lucide-react';
+import {
+  getOficinasEfectivoPorRuta,
+  formatParadaOficina,
+  isVentaOficina,
+  getOficinaIdFromVenta,
+  getBoletosCountFromVenta,
+  type OficinaConfig,
+  type OficinaId,
+} from '@/lib/oficinas-venta-helper';
 import { usePrinterStatus } from '@/hooks/use-printer-status';
 
 interface Props {
@@ -55,7 +64,12 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
   const [totalHoy, setTotalHoy] = useState(0);
   const [esViajeGratis, setEsViajeGratis] = useState(false);
   const [contadorVentasFrecuencia, setContadorVentasFrecuencia] = useState(0);
-  const [tab, setTab] = useState<'principal' | 'intermedia'>('principal');
+  const [tab, setTab] = useState<'principal' | 'intermedia' | 'oficina'>('principal');
+  const [oficinaRegistros, setOficinaRegistros] = useState<Array<{ id: string; oficinaId: OficinaId; hora: string; boletos: number; esAdicional: boolean }>>([]);
+  const [oficinaModal, setOficinaModal] = useState<{ oficina: OficinaConfig; esAdicional: boolean } | null>(null);
+  const [confirmAdicionalOficina, setConfirmAdicionalOficina] = useState<{ oficina: OficinaConfig; registros: Array<{ id: string; oficinaId: OficinaId; hora: string; boletos: number; esAdicional: boolean }> } | null>(null);
+  const [oficinaMonto, setOficinaMonto] = useState('');
+  const [oficinaBoletos, setOficinaBoletos] = useState('');
   const [cantidad, setCantidad] = useState(1);
   const [billetePendiente, setBilletePendiente] = useState<number | null>(null);
   const printer = usePrinterStatus();
@@ -100,6 +114,7 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
   const ruta = estado.ruta;
   const rutaMatched = matchRuta(ruta);
   const allParadas = getParadasByRutaAndTipo(rutaMatched, tipo);
+  const oficinasRuta = getOficinasEfectivoPorRuta(rutaMatched, tipo);
   const tarifaAuto = parada ? getTarifa(rutaMatched, parada, tipo, pasajeroTipo) : 0;
 
   // ─── Separar paradas principales de intermedias ───
@@ -117,9 +132,25 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
   const loadStats = useCallback(async () => {
     try {
       const ventas = await getVentasByFrecuencia(estado.estadoId);
+      const ventasRuta = ventas.filter(v => !isVentaOficina(v));
+      const oficinasRegs = ventas
+        .filter(isVentaOficina)
+        .map(v => {
+          const ofId = getOficinaIdFromVenta(v);
+          if (!ofId) return null;
+          return {
+            id: v.id,
+            oficinaId: ofId,
+            hora: v.hora || '',
+            boletos: getBoletosCountFromVenta(v),
+            esAdicional: (v.parada || '').toLowerCase().includes('adicional'),
+          };
+        })
+        .filter((x): x is { id: string; oficinaId: OficinaId; hora: string; boletos: number; esAdicional: boolean } => x !== null);
+      setOficinaRegistros(oficinasRegs);
       setVentasHoy(ventas.length);
       setTotalHoy(ventas.reduce((sum, v) => sum + v.cobrado, 0));
-      setContadorVentasFrecuencia(ventas.length);
+      setContadorVentasFrecuencia(ventasRuta.length);
     } catch { /* ignore */ }
   }, [estado.estadoId]);
 
@@ -313,6 +344,94 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
     }
   };
 
+  const openOficinaModal = (oficina: OficinaConfig, esAdicional: boolean) => {
+    if (tiempoEstado.bloqueado) return;
+    setOficinaMonto('');
+    setOficinaBoletos('');
+    setOficinaModal({ oficina, esAdicional });
+  };
+
+  const handleTapOficinaCard = (oficina: OficinaConfig) => {
+    if (tiempoEstado.bloqueado) return;
+    const regs = oficinaRegistros.filter(r => r.oficinaId === oficina.id);
+    if (regs.length > 0) {
+      setConfirmAdicionalOficina({ oficina, registros: regs });
+    } else {
+      openOficinaModal(oficina, false);
+    }
+  };
+
+  const handleRegistrarOficina = async () => {
+    if (submitLockRef.current || tiempoEstado.bloqueado || !oficinaModal) return;
+    const montoNum = parseFloat(oficinaMonto) || 0;
+    if (montoNum <= 0) return;
+
+    submitLockRef.current = true;
+    try {
+      const boletosParsed = parseInt(oficinaBoletos, 10);
+      const boletosNum = !isNaN(boletosParsed) && boletosParsed > 0 ? boletosParsed : 1;
+      const now = new Date();
+      const fechaCal = getEcuadorDateString(now);
+      const fechaOperacion = session.fecha || fechaCal;
+      const diaTurno = fechaCal > fechaOperacion ? 2 : 1;
+      const hora = now.toTimeString().slice(0, 5);
+      const fechaEmisionStr = now.toISOString();
+      const paradaLabel = formatParadaOficina(oficinaModal.oficina, boletosNum, oficinaModal.esAdicional);
+      const ventaId = `local_${Date.now()}_of_${Math.random().toString(36).slice(2, 8)}`;
+
+      const nuevaVenta: VentaLocal = {
+        id: ventaId,
+        fecha: fechaOperacion,
+        fechaOperacion,
+        diaTurno,
+        vtCode: session.vtCode,
+        frecuenciaId: estado.id,
+        frecuenciaNombre: estado.nombre,
+        estadoId: estado.estadoId,
+        ruta: rutaMatched,
+        parada: paradaLabel,
+        tipo,
+        pasajeroTipo: 'oficina',
+        tarifaOficial: montoNum,
+        cobrado: montoNum,
+        hora,
+        fechaEmision: fechaEmisionStr,
+        createdAt: fechaEmisionStr,
+        ayudanteId: session.ayudanteId,
+        ayudanteNombre: session.ayudanteNombre,
+        busId: session.busId,
+        numeroDisco: session.numeroDisco,
+        syncStatus: 'pending',
+      };
+
+      await saveVentasBatch([nuevaVenta]);
+      setOficinaRegistros(prev => [
+        ...prev,
+        {
+          id: ventaId,
+          oficinaId: oficinaModal.oficina.id,
+          hora,
+          boletos: boletosNum,
+          esAdicional: oficinaModal.esAdicional,
+        },
+      ]);
+      setVentasHoy(prev => prev + 1);
+      setTotalHoy(prev => prev + montoNum);
+      setLastSale({
+        parada: paradaLabel,
+        monto: montoNum,
+        tipo: 'OFICINA EFECTIVO',
+        cantidad: boletosNum,
+      });
+      setOficinaModal(null);
+      setOficinaMonto('');
+      setOficinaBoletos('');
+      setTimeout(() => setLastSale(null), 2000);
+    } finally {
+      setTimeout(() => { submitLockRef.current = false; }, 400);
+    }
+  };
+
   const direccionLabel = tipo === 'ida' ? 'IDA' : 'VUELTA';
   const direccionColor = tipo === 'ida' ? 'bg-[#912D26]' : 'bg-[#3A3A3A]';
 
@@ -399,7 +518,8 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
         </div>
       </div>
 
-      {/* ENTERO / MEDIA toggle + CANTIDAD */}
+      {/* ENTERO / MEDIA toggle + CANTIDAD (solo en venta en ruta) */}
+      {tab !== 'oficina' && (
       <div className="bg-white border-b border-gray-100 px-3 py-2 space-y-2">
         <div className="flex gap-2">
           <button
@@ -440,8 +560,9 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
           ))}
         </div>
       </div>
+      )}
 
-      {/* ─── PESTAÑAS: PRINCIPAL / INTERMEDIA ─── */}
+      {/* ─── PESTAÑAS: PRINCIPAL / INTERMEDIA / OFICINA ─── */}
       <div className="flex bg-white border-b border-gray-100">
         <button
           onClick={() => setTab('principal')}
@@ -463,6 +584,19 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
         >
           Intermedios ({intermedias.length})
         </button>
+        {oficinasRuta.length > 0 && (
+          <button
+            onClick={() => setTab('oficina')}
+            className={`flex-1 py-2 text-xs font-bold uppercase tracking-wider transition-all border-b-2 flex items-center justify-center gap-1 ${
+              tab === 'oficina'
+                ? 'border-emerald-700 text-emerald-800 bg-emerald-50/40'
+                : 'border-transparent text-gray-500'
+            }`}
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            <span>Oficina ({oficinaRegistros.length}/{oficinasRuta.length})</span>
+          </button>
+        )}
       </div>
 
       {/* ─── ZONA SCROLLEABLE: Cuadrícula de paradas ─── */}
@@ -473,7 +607,9 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
             <div className="flex items-center gap-2 min-w-0">
               <Check className="w-4 h-4 flex-shrink-0" />
               <div className="text-xs font-bold truncate">
-                ✓ {lastSale.parada}{lastSale.cantidad && lastSale.cantidad > 1 ? ` x${lastSale.cantidad}` : ''} — Boleto registrado ({lastSale.tipo})
+                {lastSale.tipo === 'OFICINA EFECTIVO'
+                  ? `✓ ${lastSale.parada} — Efectivo de oficina registrado`
+                  : `✓ ${lastSale.parada}${lastSale.cantidad && lastSale.cantidad > 1 ? ` x${lastSale.cantidad}` : ''} — Boleto registrado (${lastSale.tipo})`}
               </div>
             </div>
             {lastSale.vuelto !== undefined && lastSale.vuelto > 0 && (
@@ -542,15 +678,129 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
           </div>
         )}
 
+
+        {/* ═══ TAB OFICINA (Efectivo entregado por secretaría en Vilcabamba / Malacatos) ═══ */}
+        {tab === 'oficina' && (
+          <div className="space-y-3 p-1">
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-950">
+              <p className="font-black flex items-center gap-1.5">
+                <Building2 className="w-4 h-4 text-emerald-700 flex-shrink-0" />
+                Solo efectivo entregado en mano por secretaría
+              </p>
+              <p className="text-[11px] text-emerald-800 mt-1 leading-snug">
+                No imprime papel ni participa en Viaje Gratis. Suma al Arqueo Ciego. Si hubo ventas por transferencia bancaria, regístralas en <strong>Caja Común</strong> al cerrar la frecuencia.
+              </p>
+            </div>
+
+            {tiempoEstado.bloqueado && (
+              <div className="space-y-2">
+                <div className="bg-red-50 border border-red-300 rounded-xl p-3 text-xs text-red-900 font-bold flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-red-600 flex-shrink-0" />
+                  <span>
+                    {tiempoEstado.bloqueadoPorAnticipacion
+                      ? `Salida programada ${estado.hora}. Ventana aún no habilitada.`
+                      : `Límite de viaje alcanzado (${tiempoEstado.tiempoLimite} min). Ventana cerrada.`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full py-3 rounded-xl bg-[#912D26] text-white font-black text-xs flex items-center justify-center gap-2 active:scale-95"
+                >
+                  <span>Volver al Selector de Frecuencias</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              {oficinasRuta.map((oficina, idx) => {
+                const regs = oficinaRegistros.filter(r => r.oficinaId === oficina.id);
+                const yaRegistrada = regs.length > 0;
+                const totalBoletosOficina = regs.reduce((s, r) => s + r.boletos, 0);
+                const primeraHora = regs[0]?.hora || '';
+                return (
+                  <div
+                    key={oficina.id}
+                    className={`rounded-2xl border-2 p-3.5 transition-all ${
+                      yaRegistrada
+                        ? 'bg-emerald-50/70 border-emerald-300'
+                        : 'bg-white border-gray-200 shadow-sm'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                          Parada #{idx + 1} en ruta
+                        </div>
+                        <h3 className="text-base font-black text-[#3A3A3A]">{oficina.nombre}</h3>
+                      </div>
+                      {yaRegistrada ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-bold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Registrada
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                          Pendiente
+                        </span>
+                      )}
+                    </div>
+
+                    {yaRegistrada ? (
+                      <div className="mt-2.5 space-y-2">
+                        <div className="text-xs font-bold text-emerald-900 bg-white/80 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between">
+                          <span>
+                            ✓ Registrada ({primeraHora} · {totalBoletosOficina} bol.{regs.length > 1 ? ` · ${regs.length} entregas` : ''})
+                          </span>
+                          <span className="text-[10px] text-emerald-700 font-semibold">Ciego ✓</span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={tiempoEstado.bloqueado}
+                          onClick={() => handleTapOficinaCard(oficina)}
+                          className="w-full py-2.5 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 disabled:opacity-50"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Agregar adicional
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={tiempoEstado.bloqueado}
+                        onClick={() => handleTapOficinaCard(oficina)}
+                        className="mt-3 w-full py-3.5 rounded-xl bg-[#912D26] hover:bg-[#7A2520] text-white font-black text-sm flex items-center justify-center gap-2 shadow-md active:scale-95 disabled:bg-gray-300 disabled:text-gray-500"
+                      >
+                        <Building2 className="w-4 h-4" />
+                        Registrar Efectivo Recibido
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setTab('principal')}
+              className="w-full py-3 rounded-xl border border-gray-200 bg-white text-gray-600 font-bold text-xs active:scale-95"
+            >
+              ← Volver a Paradas en Ruta
+            </button>
+          </div>
+        )}
+
         {/* Advertencia tarifa (dentro del scroll para no ensuciar la barra fija) */}
-        {parada && allParadas.some(p => p.parada === parada) && tarifaAuto > 0 && cobrado && parseFloat(cobrado) !== tarifaAuto && (
+        {tab !== 'oficina' && parada && allParadas.some(p => p.parada === parada) && tarifaAuto > 0 && cobrado && parseFloat(cobrado) !== tarifaAuto && (
           <div className="text-center text-[11px] text-amber-600 bg-amber-50 rounded-lg px-3 py-1.5 mt-1">
             Oficial: ${tarifaAuto.toFixed(2)} — Diff: ${Math.abs(parseFloat(cobrado || '0') - tarifaAuto).toFixed(2)}
           </div>
         )}
       </div>
 
-      {/* ─── BARRA FIJA INFERIOR: Parada manual + Monto + REGISTRAR ─── */}
+      {/* ─── BARRA FIJA INFERIOR: Parada manual + Monto + REGISTRAR (oculta en tab Oficina) ─── */}
+      {tab !== 'oficina' && (
       <div className="bg-white border-t-2 border-gray-100 px-3 py-2 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]">
         {/* Parada manual — siempre accesible sin scroll */}
         <div className="mb-2 relative" ref={suggestionsRef}>
@@ -716,6 +966,157 @@ export function TicketScreen({ session, estado, connection, onClose, ganadorPosi
           );
         })()}
       </div>
+      )}
+
+      {/* ─── MODAL ANTI-OLVIDO: Confirmación explícita para Adicional en Oficina ─── */}
+      {confirmAdicionalOficina && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-[#3A3A3A]">
+                  {confirmAdicionalOficina.oficina.nombre} ya registrada
+                </h3>
+                <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                  Ya registraste esta oficina en la vuelta actual (<strong>{confirmAdicionalOficina.registros[0]?.hora} · {confirmAdicionalOficina.registros.reduce((s, r) => s + r.boletos, 0)} bol.</strong>).
+                </p>
+                <p className="text-xs text-amber-800 font-bold mt-2">
+                  ¿La secretaría te entregó un boleto adicional nuevo o ya estaba incluido?
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmAdicionalOficina(null)}
+                className="w-full py-3 rounded-xl bg-[#912D26] text-white font-black text-sm active:scale-95"
+              >
+                No, ya estaba anotado (Cancelar)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = confirmAdicionalOficina.oficina;
+                  setConfirmAdicionalOficina(null);
+                  openOficinaModal(target, true);
+                }}
+                className="w-full py-3 rounded-xl border-2 border-emerald-600 text-emerald-800 font-bold text-xs active:scale-95"
+              >
+                Sí, agregar entrega adicional
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL RÁPIDO: Registro de Efectivo Entregado por Oficina ─── */}
+      {oficinaModal && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-[#3A3A3A]">
+                    {oficinaModal.oficina.nombre}{oficinaModal.esAdicional ? ' (Adicional)' : ''}
+                  </h3>
+                  <p className="text-[11px] text-emerald-700 font-semibold">
+                    Solo efectivo recibido en mano · No imprime
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOficinaModal(null)}
+                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-gray-600 block mb-1">
+                Monto total entregado por secretaría ($) *
+              </label>
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 font-black text-2xl">$</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.05"
+                  min="0.05"
+                  placeholder="0.00"
+                  value={oficinaMonto}
+                  onChange={e => setOficinaMonto(e.target.value)}
+                  autoFocus
+                  className="w-full pl-10 pr-4 py-3.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-3xl font-black text-[#3A3A3A] text-center focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-gray-600 block mb-1.5">
+                N° de boletos entregados (opcional)
+              </label>
+              <div className="flex gap-1.5 mb-2">
+                {[1, 2, 3, 4, 5].map(n => {
+                  const isSel = oficinaBoletos === String(n);
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setOficinaBoletos(prev => (prev === String(n) ? '' : String(n)))}
+                      className={`flex-1 py-2 rounded-lg font-black text-sm transition-all active:scale-95 ${
+                        isSel ? 'bg-emerald-700 text-white shadow-sm' : 'bg-gray-100 text-[#3A3A3A]'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  max="99"
+                  placeholder="Más"
+                  value={oficinaBoletos}
+                  onChange={e => setOficinaBoletos(e.target.value)}
+                  className="w-16 px-2 py-2 rounded-lg border border-gray-200 bg-gray-50 text-center text-sm font-black text-[#3A3A3A] focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setOficinaModal(null)}
+                className="flex-1 py-3.5 rounded-xl border-2 border-gray-200 text-gray-600 font-bold text-sm active:scale-95"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleRegistrarOficina}
+                disabled={!(parseFloat(oficinaMonto) > 0)}
+                className={`flex-1 py-3.5 rounded-xl font-black text-sm flex items-center justify-center gap-1.5 active:scale-95 transition-all ${
+                  parseFloat(oficinaMonto) > 0
+                    ? 'bg-emerald-700 text-white shadow-lg shadow-emerald-200'
+                    : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                }`}
+              >
+                <Check className="w-4 h-4" />
+                <span>CONFIRMAR ${(parseFloat(oficinaMonto) || 0).toFixed(2)}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

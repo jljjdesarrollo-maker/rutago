@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type ChangeEvent } from 'react';
 import { type VTSession, type FrecuenciaEstado } from './types-boletos';
 import { getVentasByFrecuencia } from '@/lib/indexeddb';
+import { sumBoletosFromVentas } from '@/lib/oficinas-venta-helper';
 import { type ConnectionInfo } from '@/hooks/use-connection';
 import { BusSelector } from './BusSelector';
 import {
@@ -261,7 +262,8 @@ export function ArqueoGeneralScreen({ session, connection, onClose, onGoToSync, 
           const ventasSum = parseFloat(ventas.reduce((s, v) => s + v.cobrado, 0).toFixed(2));
           const arqueoSistemaGuardado = parseFloat((Number((e as any).arqueoSistema) || 0).toFixed(2));
           const sistemaTotal = ventasSum > 0 ? ventasSum : arqueoSistemaGuardado;
-          const ventasCountReal = ventas.length > 0 ? ventas.length : (Number((e as any).arqueoBoletos) || 0);
+          const totalBoletosSum = sumBoletosFromVentas(ventas);
+          const ventasCountReal = totalBoletosSum > 0 ? totalBoletosSum : (Number((e as any).arqueoBoletos) || 0);
           const efectivo = (e as any).arqueoEfectivo ?? sistemaTotal;
           const diff = efectivo - sistemaTotal;
           const ccCount = (e as any).cajaComunCount || 0;
