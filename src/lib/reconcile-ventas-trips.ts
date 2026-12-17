@@ -6,12 +6,16 @@
  * (Modo Papel / Carga Histórica).
  */
 
+import { getBoletosCountFromVenta } from "./oficinas-venta-helper";
+
 export interface VentaBoletoMinimal {
   vtCode?: string | null;
   frecuenciaId?: string | null;
   fecha?: string | null;
   fechaOperacion?: string | null;
   cobrado?: number | null;
+  pasajeroTipo?: string | null;
+  parada?: string | null;
   frecuencia?: {
     hora?: string | null;
   } | null;
@@ -69,9 +73,10 @@ export function matchVentasForTrip(
   const sumCobrado = parseFloat(
     matched.reduce((acc, v) => acc + (Number(v.cobrado) || 0), 0).toFixed(2)
   );
+  const count = matched.reduce((acc, v) => acc + getBoletosCountFromVenta(v), 0);
 
   return {
-    count: matched.length,
+    count,
     sumCobrado,
   };
 }

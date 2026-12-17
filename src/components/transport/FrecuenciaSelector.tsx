@@ -27,6 +27,7 @@ import { getActiveBusId, fetchBusesFromApi } from '@/lib/fleet-storage';
 import { getVentasByFrecuencia, countVentasPendientes, syncVentasSilencioso, deleteVentasByEstadoId } from '@/lib/indexeddb';
 import { countPendingArqueos, syncAllPendingArqueos } from '@/lib/arqueos-sync';
 import { matchRuta } from '@/lib/tarifas-data';
+import { sumBoletosFromVentas } from '@/lib/oficinas-venta-helper';
 import { Clock, ChevronRight, ArrowLeft, RefreshCw, Play, CheckCircle2, XCircle, RotateCcw, Wifi, WifiOff, Send, DollarSign, Ticket, ClipboardCheck, AlertTriangle, Wrench, Droplets, UserX, Ban, FileText, Truck, CheckCircle, Sparkles } from 'lucide-react';
 
 interface Props {
@@ -272,7 +273,7 @@ export function FrecuenciaSelector({ session, onOpenFrequency, onGoToArqueo, onG
         estados.map(async (estado) => {
           try {
             const ventas = await getVentasByFrecuencia(estado.estadoId);
-            const newCount = ventas.length;
+            const newCount = sumBoletosFromVentas(ventas);
             const newTotal = ventas.reduce((s, v) => s + v.cobrado, 0);
             const changed = newCount !== estado.ventasCount || Math.abs(newTotal - estado.totalRecaudado) > 0.01;
             if (changed) {

@@ -338,6 +338,8 @@ export async function GET(req: NextRequest) {
               fecha: true,
               fechaOperacion: true,
               cobrado: true,
+              pasajeroTipo: true,
+              parada: true,
               frecuencia: { select: { hora: true } },
             },
           }).catch(() => [])
@@ -522,6 +524,8 @@ export async function POST(req: NextRequest) {
         fecha: true,
         fechaOperacion: true,
         cobrado: true,
+        pasajeroTipo: true,
+        parada: true,
         frecuencia: { select: { hora: true } },
       },
     }).catch(() => []);

@@ -654,7 +654,7 @@ export function VentasReviewScreen({ onBack, currentUser, activeBusId: propActiv
   // Exportar reporte de auditoría a CSV
   const exportCSV = () => {
     if (ventas.length === 0) return;
-    const headers = '#_En_Frecuencia,Frecuencia_Hora,Ruta,Sentido,Grupo_VT,Dia_Turno,Hora_Minuto_Segundo,Fecha_Operacion,Timestamp_Emision_UTC,Parada_Destino,Tipo_Pasajero,Tarifa_Oficial,Monto_Cobrado,Ayudante,ID_Boleto';
+    const headers = '#_En_Frecuencia,Frecuencia_Hora,Ruta,Sentido,Grupo_VT,Dia_Turno,Hora_Minuto_Segundo,Fecha_Operacion,Timestamp_Emision_UTC,Parada_Destino,Tipo_Pasajero,Cantidad_Boletos,Tarifa_Oficial,Monto_Cobrado,Ayudante,ID_Boleto';
     const rows: string[] = [];
 
     frecuenciasAgrupadas.forEach(f => {
@@ -663,7 +663,8 @@ export function VentasReviewScreen({ onBack, currentUser, activeBusId: propActiv
         const fechaOp = v.fechaOperacion || v.fecha;
         const diaT = v.diaTurno || (f.esPernoctaDia2 ? 2 : 1);
         const fEmision = v.fechaEmision || v.createdAt;
-        rows.push(`${idx + 1},"${f.hora}","${f.ruta}","${f.tipo}","${v.vtCode}",${diaT},"${hms}","${fechaOp}","${fEmision}","${v.parada}","${v.pasajeroTipo || 'normal'}",${v.tarifaOficial.toFixed(2)},${v.cobrado.toFixed(2)},"${v.ayudanteNombre}","${v.id}"`);
+        const cantBoletos = getBoletosCountFromVenta(v);
+        rows.push(`${idx + 1},"${f.hora}","${f.ruta}","${f.tipo}","${v.vtCode}",${diaT},"${hms}","${fechaOp}","${fEmision}","${v.parada}","${v.pasajeroTipo || 'normal'}",${cantBoletos},${v.tarifaOficial.toFixed(2)},${v.cobrado.toFixed(2)},"${v.ayudanteNombre}","${v.id}"`);
       });
     });
 

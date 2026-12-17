@@ -7332,3 +7332,21 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   1. Verificada la continuidad del aislamiento de entorno (`src/lib/db.ts` priorizando `STAGING_POSTGRES_URL` / `STAGING_PRISMA_DATABASE_URL` y `src/components/common/EnvironmentBanner.tsx` mostrando el banner `[ 🧪 SIMULADOR ]`).
   2. Documentada la nivelación en `REGISTRO_MAESTRO.md` y sincronizadas las ramas `main` y `staging` mediante avance rápido limpio (fast-forward) hacia `v3.61.93`.
   3. Publicación en `origin/main` y `origin/staging` para disparar el despliegue automático de la versión `v3.61.93` en el entorno de pruebas (`staging`) en Vercel.
+
+---
+
+### 🔧 52. Exactitud de Conteo de Pasajeros en Conciliación Backend, Exportación CSV y Contadores Secundarios (v3.61.94)
+* **Fecha:** 2026-12-17
+* **Estado:** 🟢 **IMPLEMENTADO, CERTIFICADO Y DESPLEGADO EN `main` Y `staging`**
+* **Contexto y Hallazgos de Auditoría:**
+  - Tras la auditoría post-despliegue de `v3.61.93`, se confirmó que todos los cálculos financieros en dólares (`$`) estaban intactos, pero se detectaron 4 puntos donde el registro rápido de oficinas (`Oficina Vilcabamba (N bol.)` / `Oficina Malacatos (N bol.)`) se contaba como `1` boleto en lugar de `N`:
+    1. **`src/lib/reconcile-ventas-trips.ts` + `src/app/api/records/route.ts`:** `matchVentasForTrip` usaba `matched.length` y no seleccionaba `pasajeroTipo` ni `parada`, sobrescribiendo `Trip.boletos` en `DailyRecord` al guardar/consultar.
+    2. **`src/components/transport/VentasReviewScreen.tsx` (`exportCSV`):** Faltaba columna explícita `Cantidad_Boletos` por fila.
+    3. **`src/components/transport/CloseFrequencyScreen.tsx`:** Contaba `ventas.length`, agrupaba oficina dentro de `Enteros` y mostraba `(E)` en el detalle.
+    4. **`src/components/transport/FrecuenciaSelector.tsx`:** `refreshVentasCounts` usaba `ventas.length` en memoria en lugar de `sumBoletosFromVentas(ventas)`.
+* **Cambios Aplicados (`v3.61.94`):**
+  1. `matchVentasForTrip` suma `getBoletosCountFromVenta(v)` preservando compatibilidad 100% con boletos normales/media y conciliación histórica; `GET/POST /api/records` ahora incluyen `pasajeroTipo: true` y `parada: true` en la consulta de `VentaBoleto`.
+  2. `exportCSV()` en `VentasReviewScreen.tsx` incorpora la columna `Cantidad_Boletos` usando `getBoletosCountFromVenta(v)`.
+  3. `CloseFrequencyScreen.tsx` muestra `Total Boletos` reales (`sumBoletosFromVentas`), separa el contador `Oficina` cuando hay entregas de ventanilla y etiqueta `(Oficina · N bol.)` en el detalle.
+  4. `FrecuenciaSelector.tsx` actualiza `ventasCount` interno con `sumBoletosFromVentas(ventas)` manteniendo intacto el blindaje de Arqueo Ciego.
+  5. Versionado actualizado a `v3.61.94` (`package.json`, `HomeScreenVT.tsx`, `public/sw.js` → `rutago-v3.5`).

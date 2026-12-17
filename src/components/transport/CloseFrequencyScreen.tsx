@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { type FrecuenciaEstado, type VTSession } from './types-boletos';
 import { getVentasByFrecuencia } from '@/lib/indexeddb';
+import { isVentaOficina, getBoletosCountFromVenta, sumBoletosFromVentas } from '@/lib/oficinas-venta-helper';
 import { CheckCircle2, ChevronLeft, Ticket, DollarSign, Send, Wifi, WifiOff, Clock } from 'lucide-react';
 import { type ConnectionInfo } from '@/hooks/use-connection';
 
@@ -19,17 +20,20 @@ export function CloseFrequencyScreen({ session, estado, connection, onClosed, on
   const [ventas, setVentas] = useState<any[]>([]);
   const [confirmClose, setConfirmClose] = useState(false);
 
-  const loadVentas = useCallback(async () => {
+  useEffect(() => {
+    let cancelled = false;
     // Mostrar TODAS las ventas (incluidas sync) para liquidación correcta
-    const all = await getVentasByFrecuencia(estado.estadoId);
-    setVentas(all);
+    getVentasByFrecuencia(estado.estadoId).then(all => {
+      if (!cancelled) setVentas(all);
+    });
+    return () => { cancelled = true; };
   }, [estado.estadoId]);
 
-  useEffect(() => { loadVentas(); }, [loadVentas]);
-
   const totalRecaudado = ventas.reduce((sum, v) => sum + v.cobrado, 0);
-  const enteros = ventas.filter(v => v.pasajeroTipo !== 'media').length;
+  const totalBoletosReales = sumBoletosFromVentas(ventas);
+  const enteros = ventas.filter(v => v.pasajeroTipo !== 'media' && !isVentaOficina(v)).length;
   const medias = ventas.filter(v => v.pasajeroTipo === 'media').length;
+  const oficinaBoletos = ventas.filter(isVentaOficina).reduce((sum, v) => sum + getBoletosCountFromVenta(v), 0);
   const tarifaOficialTotal = ventas.reduce((sum, v) => sum + v.tarifaOficial, 0);
   const diferencia = totalRecaudado - tarifaOficialTotal;
 
@@ -66,8 +70,8 @@ export function CloseFrequencyScreen({ session, estado, connection, onClosed, on
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-[#912D26]/5 rounded-xl p-3 text-center">
               <Ticket className="w-5 h-5 text-[#912D26] mx-auto mb-1" />
-              <div className="text-2xl font-black text-[#3A3A3A]">{ventas.length}</div>
-              <div className="text-[10px] text-gray-500 uppercase font-semibold">Total Ventas</div>
+              <div className="text-2xl font-black text-[#3A3A3A]">{totalBoletosReales}</div>
+              <div className="text-[10px] text-gray-500 uppercase font-semibold">Total Boletos</div>
             </div>
             <div className="bg-green-50 rounded-xl p-3 text-center">
               <DollarSign className="w-5 h-5 text-green-600 mx-auto mb-1" />
@@ -75,7 +79,7 @@ export function CloseFrequencyScreen({ session, estado, connection, onClosed, on
               <div className="text-[10px] text-gray-500 uppercase font-semibold">Recaudado</div>
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-2 mt-3">
+          <div className={`grid ${oficinaBoletos > 0 ? 'grid-cols-4' : 'grid-cols-3'} gap-2 mt-3`}>
             <div className="bg-gray-50 rounded-lg p-2 text-center">
               <div className="text-sm font-bold text-[#3A3A3A]">{enteros}</div>
               <div className="text-[10px] text-gray-500">Enteros</div>
@@ -84,6 +88,12 @@ export function CloseFrequencyScreen({ session, estado, connection, onClosed, on
               <div className="text-sm font-bold text-[#3A3A3A]">{medias}</div>
               <div className="text-[10px] text-gray-500">Medias</div>
             </div>
+            {oficinaBoletos > 0 && (
+              <div className="bg-blue-50 rounded-lg p-2 text-center">
+                <div className="text-sm font-bold text-blue-800">{oficinaBoletos}</div>
+                <div className="text-[10px] text-blue-600">Oficina</div>
+              </div>
+            )}
             <div className={`rounded-lg p-2 text-center ${diferencia > 0 ? 'bg-green-50' : diferencia < 0 ? 'bg-red-50' : 'bg-gray-50'}`}>
               <div className={`text-sm font-bold ${diferencia > 0 ? 'text-green-600' : diferencia < 0 ? 'text-red-600' : 'text-gray-400'}`}>
                 {diferencia > 0 ? '+$' : diferencia < 0 ? '-$' : '$'}{Math.abs(diferencia).toFixed(2)}
@@ -100,21 +110,29 @@ export function CloseFrequencyScreen({ session, estado, connection, onClosed, on
             <p className="text-gray-400 text-xs text-center py-4">Sin ventas registradas</p>
           ) : (
             <div className="space-y-1.5 max-h-48 overflow-y-auto">
-              {ventas.map((v, i) => (
+              {ventas.map((v, i) => {
+                const esOficina = isVentaOficina(v);
+                const cantBol = getBoletosCountFromVenta(v);
+                return (
                 <div key={v.id} className="flex items-center justify-between py-1.5 px-2 bg-gray-50 rounded-lg">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-gray-400 w-5">{i + 1}</span>
                     <div>
                       <div className="text-xs font-medium text-[#3A3A3A]">{v.parada}</div>
-                      <div className="text-[10px] text-gray-400">{v.hora} {v.pasajeroTipo === 'media' ? '(M)' : '(E)'}</div>
+                      <div className="text-[10px] text-gray-400">
+                        {v.hora} {esOficina ? `(Oficina · ${cantBol} bol.)` : v.pasajeroTipo === 'media' ? '(M)' : '(E)'}
+                      </div>
                     </div>
                   </div>
                   <div className="text-right flex items-center gap-2">
-                    <span className="text-[10px] text-gray-400 line-through">${v.tarifaOficial.toFixed(2)}</span>
+                    {!esOficina && (
+                      <span className="text-[10px] text-gray-400 line-through">${v.tarifaOficial.toFixed(2)}</span>
+                    )}
                     <span className="font-bold text-[#912D26]">${v.cobrado.toFixed(2)}</span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -164,7 +182,7 @@ export function CloseFrequencyScreen({ session, estado, connection, onClosed, on
             <div className="text-white text-center">
               <p className="text-lg font-bold">Confirmar cierre</p>
               <p className="text-red-100 text-sm mt-1">
-                {ventas.length} ventas · ${totalRecaudado.toFixed(2)} recaudado
+                {totalBoletosReales} boletos · ${totalRecaudado.toFixed(2)} recaudado
               </p>
             </div>
             <div className="flex gap-3">
