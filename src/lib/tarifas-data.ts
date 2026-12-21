@@ -337,7 +337,25 @@ const preciosVuelta: Record<string, { normal: number; media: number }> = {
   'Caja→Loja': { normal: 1.25, media: 0.65 },
   'D.Puen→Loja': { normal: 0.75, media: 0.4 },
   'Capulí→Loja': { normal: 0.75, media: 0.4 },
- 
+  'Vilc→Loja': { normal: 2.50, media: 1.25 },
+  // Intermedios vuelta: desde Vilcabamba hacia paradas rumbo a Loja (Vilc→X)
+  'Vilc→S.Pedro': { normal: 0.75, media: 0.40 },
+  'Vilc→Carar': { normal: 0.75, media: 0.40 },
+  'Vilc→Cavian': { normal: 0.75, media: 0.40 },
+  'Vilc→Taxich': { normal: 0.75, media: 0.40 },
+  'Vilc→Malac': { normal: 1.10, media: 0.55 },
+  'Vilc→Land': { normal: 1.10, media: 0.55 },
+  'Vilc→Chorri': { normal: 1.25, media: 0.65 },
+  'Vilc→Nango': { normal: 1.25, media: 0.65 },
+  'Vilc→Porv': { normal: 1.25, media: 0.65 },
+  'Vilc→Gran': { normal: 1.50, media: 0.75 },
+  'Vilc→Yamba': { normal: 1.50, media: 0.75 },
+  'Vilc→Rumi': { normal: 1.50, media: 0.75 },
+  'Vilc→T.Leguas': { normal: 1.50, media: 0.75 },
+  'Vilc→P.Nuevo': { normal: 1.50, media: 0.75 },
+  'Vilc→Caja': { normal: 2.00, media: 1.00 },
+  'Vilc→D.Puen': { normal: 2.00, media: 1.00 },
+  'Vilc→Capulí': { normal: 2.50, media: 1.25 },
 };
 
 // ─── Precios VUELTA específicos: EL TAMBO → LOJA ───
@@ -695,15 +713,21 @@ export const RUTA_PARADAS: Record<string, { ida: string[]; vuelta: string[] }> =
           'Taxiche', 'Malacatos', 'La Peña', 'Landangui', 'Chorrillos', 'Nangora', 'Porvenir',
           'Granadillo', 'Yamba', 'Rumizhitana', 'Tres Leguas', 'Pueblo Nuevo', 'Cajánuma',
           'Dos Puentes', 'Capulí', 'Loja',
-          // Intermedios desde Vilcabamba hacia Loja
+          // Intermedios desde Malacatos hacia Loja (Grupo A)
+          'Mal→Peña', 'Mal→Land', 'Mal→Chorri', 'Mal→Nango', 'Mal→Porv',
+          'Mal→Gran', 'Mal→Yamba', 'Mal→Rumi', 'Mal→T.Leguas', 'Mal→P.Nuevo',
+          'Mal→Caja', 'Mal→D.Puen', 'Mal→Capulí',
+          // Intermedios desde Vilcabamba hacia Loja (Grupo B)
           'Vilc→S.Pedro', 'Vilc→Carar', 'Vilc→Cavian', 'Vilc→Taxich', 'Vilc→Malac',
           'Vilc→Land', 'Vilc→Chorri', 'Vilc→Nango', 'Vilc→Porv', 'Vilc→Gran',
           'Vilc→Yamba', 'Vilc→Rumi', 'Vilc→T.Leguas', 'Vilc→P.Nuevo', 'Vilc→Caja',
           'Vilc→D.Puen', 'Vilc→Capulí',
-          // Intermedios desde Malacatos hacia Loja
-          'Mal→LaPeña', 'Mal→Land', 'Mal→Chorri', 'Mal→Nango', 'Mal→Porv',
-          'Mal→Gran', 'Mal→Yamba', 'Mal→Rumi', 'Mal→T.Leguas', 'Mal→P.Nuevo',
-          'Mal→Caja', 'Mal→D.Puen', 'Mal→Capulí',
+          // Intermedios desde paradas troncales hacia Loja (Grupo C, incluye Mal→Loja y Vilc→Loja)
+          'D.Puen→Loja', 'Caja→Loja', 'P.Nuevo→Loja', 'T.Leguas→Loja',
+          'Rumi→Loja', 'Yamba→Loja', 'Gran→Loja', 'Porv→Loja',
+          'Nango→Loja', 'Chorri→Loja', 'Land→Loja', 'Peña→Loja',
+          'Mal→Loja', 'Taxich→Loja', 'Cavian→Loja', 'Carar→Loja',
+          'S.Pedro→Loja', 'Vilc→Loja',
     ],
   },
 };

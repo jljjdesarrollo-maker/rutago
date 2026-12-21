@@ -7350,3 +7350,27 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   3. `CloseFrequencyScreen.tsx` muestra `Total Boletos` reales (`sumBoletosFromVentas`), separa el contador `Oficina` cuando hay entregas de ventanilla y etiqueta `(Oficina · N bol.)` en el detalle.
   4. `FrecuenciaSelector.tsx` actualiza `ventasCount` interno con `sumBoletosFromVentas(ventas)` manteniendo intacto el blindaje de Arqueo Ciego.
   5. Versionado actualizado a `v3.61.94` (`package.json`, `HomeScreenVT.tsx`, `public/sw.js` → `rutago-v3.5`).
+
+---
+
+### 🔧 53. Corrección y Completado de Tarifas Intermedias en Yangana → Loja (Grupos A+B+C, v3.61.95)
+
+* **Fecha:** 2026-12-21
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO Y DESPLEGADO EN `main` Y `staging`**
+* **Contexto / Auditorías Previas de la Sesión:**
+  1. **Auditoría de Arqueo Ciego (`v3.61.94`):** Confirmado que en el flujo en vivo (`TicketScreen`, `FrecuenciaSelector`, `AyudanteJornadaCard`, `ArqueoScreen`, `ArqueoGeneralScreen`, `SyncScreen`) **no** se muestra el total vendido por el sistema; la suma progresiva del Hero en `FrecuenciaSelector` acumula únicamente `arqueoEfectivo` declarado por el ayudante + `cajaComunMonto`. Quedaron anotados como hallazgos secundarios fuera del flujo en vivo (sin modificar aún): fuga de `trip.income` / `Total Sistema` / `Diferencia` en `RecordDetail.tsx` (accesible desde "Mis Registros"), fallback `arqueoEfectivo ?? sistemaTotal` en `ArqueoGeneralScreen.tsx` (línea 267), falta de guardia de rol en `ventas_review` (`src/app/page.tsx`), y archivo sin uso `CloseFrequencyScreen.tsx`.
+  2. **Auditoría de tarifas `Yangana → Loja` (`vuelta`):** Detectados **18 intermedios en `$0.00`** (17 claves `Vilc→S.Pedro ... Vilc→Capulí` ausentes en los diccionarios de precios y `Mal→LaPeña` escrito como `Mal→Peña` en `preciosVuelta`), además de faltar los 18 botones `X→Loja` (incluyendo `Mal→Loja` y `Vilc→Loja`).
+* **Cambios Aplicados (`v3.61.95`):**
+  1. `src/lib/tarifas-data.ts`:
+     - Agregadas en `preciosVuelta` las 17 claves `Vilc→S.Pedro ... Vilc→Capulí` con los valores oficiales existentes en `preciosVueltaVilcabamba` / `preciosIda`, más `Vilc→Loja` (`$2.50 / $1.25`).
+     - En `RUTA_PARADAS["Loja - Yangana"].vuelta`, corregido `Mal→LaPeña` → `Mal→Peña` (Grupo A: 13 botones `Mal→X`), mantenidos los 17 `Vilc→X` (Grupo B) y agregados los 18 `X→Loja` incluyendo `Mal→Loja` y `Vilc→Loja` (Grupo C). Total: **48 intermedios activos**, todos con tarifa `> $0.00`.
+  2. `tests/tarifas-yangana-vuelta.test.ts`: Nueva suite validando los 48 intermedios A+B+C sin duplicados ni `$0.00` para `Loja - Yangana` y `Yangana - Loja` (`vuelta`), preservando paradas directas y tarifas de `ida`.
+  3. Versionado actualizado a `v3.61.95` (`package.json`, `HomeScreenVT.tsx`, `public/sw.js` → `rutago-v3.6`).
+* **Verificación:**
+  - `bun test tests/tarifas-yangana-vuelta.test.ts`: **3/3 aprobadas** (253 aserciones).
+  - `bun test tests/arqueo-ciego-total-ayudante.test.ts`: **6/6 aprobadas**.
+  - Suite completa sin `node_modules`: 309 aprobadas; las 8 fallas/3 errores fueron exclusivamente módulos externos no instalados en el contenedor temporal (`jspdf`, `react`, `next/server`).
+* **Pendientes Registrados para Continuidad:**
+  - **Grupo D en `Yangana → Loja`:** revisar y definir en sentido **de regreso** (ej. `Suro→Vilc`, `Masan→Vilc`, `Yangana→Vilc`, `Suro→Mal`, etc.) en lugar de las claves de ida (`Vilc→Suro`, `Mal→Suro`, etc.).
+  - **`Mal→LaPeña` → `Mal→Peña`** en `RUTA_PARADAS["Loja - Vilcabamba"].vuelta` y `RUTA_PARADAS["Loja - La Elvira"].vuelta` (también salen en `$0.00`).
+  - **Hallazgos secundarios de Arqueo Ciego** listados arriba (`RecordDetail.tsx`, fallback en `ArqueoGeneralScreen.tsx`, guardia de rol en `ventas_review`, y limpieza de `CloseFrequencyScreen.tsx`).
