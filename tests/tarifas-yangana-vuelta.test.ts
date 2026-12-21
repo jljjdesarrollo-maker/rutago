@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test";
-import { getParadasByRutaAndTipo, getTarifa, isParadaPrincipal } from "@/lib/tarifas-data";
+import { getParadasByRutaAndTipo, getTarifa, getZonaParada, isParadaPrincipal } from "@/lib/tarifas-data";
 
-describe("Tarifas intermedias Yangana → Loja (v3.61.95)", () => {
+describe("Tarifas intermedias Yangana → Loja (v3.61.96)", () => {
   const expectedA: Record<string, [number, number]> = {
     "Mal→Peña": [0.75, 0.40],
     "Mal→Land": [0.75, 0.40],
@@ -59,15 +59,24 @@ describe("Tarifas intermedias Yangana → Loja (v3.61.95)", () => {
     "Vilc→Loja": [2.50, 1.25],
   };
 
-  const expectedAll = { ...expectedA, ...expectedB, ...expectedC };
+  const expectedD: Record<string, [number, number]> = {
+    "Suro→Vilc": [1.60, 0.80],
+    "Masan→Vilc": [1.00, 0.50],
+    "Suro→Mal": [2.00, 1.00],
+    "Masan→Mal": [2.00, 1.00],
+    "Suro→Loja": [3.25, 1.65],
+    "Masan→Loja": [3.00, 1.50],
+  };
 
-  test("incluye los 48 intermedios A+B+C sin duplicados ni precios en $0.00", () => {
+  const expectedAll = { ...expectedA, ...expectedB, ...expectedC, ...expectedD };
+
+  test("incluye los 54 intermedios A+B+C+D sin duplicados ni precios en $0.00", () => {
     const paradas = getParadasByRutaAndTipo("Loja - Yangana", "vuelta");
     const intermedios = paradas.filter(p => !isParadaPrincipal(p.parada));
-    expect(intermedios.length).toBe(48);
+    expect(intermedios.length).toBe(54);
 
     const names = intermedios.map(p => p.parada);
-    expect(new Set(names).size).toBe(48);
+    expect(new Set(names).size).toBe(54);
     expect(names).not.toContain("Mal→LaPeña");
 
     for (const [parada, [normal, media]] of Object.entries(expectedAll)) {
@@ -80,15 +89,26 @@ describe("Tarifas intermedias Yangana → Loja (v3.61.95)", () => {
     }
   });
 
+  test("colorea correctamente el Grupo D de regreso", () => {
+    expect(getZonaParada("Suro→Vilc")).toBe("purple");
+    expect(getZonaParada("Masan→Vilc")).toBe("purple");
+    expect(getZonaParada("Suro→Mal")).toBe("orange");
+    expect(getZonaParada("Masan→Mal")).toBe("orange");
+    expect(getZonaParada("Suro→Loja")).toBe("yellow");
+    expect(getZonaParada("Masan→Loja")).toBe("yellow");
+  });
+
   test("funciona igual cuando se consulta como Yangana - Loja en vuelta", () => {
     const paradas = getParadasByRutaAndTipo("Yangana - Loja", "vuelta");
     const intermedios = paradas.filter(p => !isParadaPrincipal(p.parada));
-    expect(intermedios.length).toBe(48);
+    expect(intermedios.length).toBe(54);
     expect(intermedios.every(p => p.normal > 0 && p.media > 0)).toBe(true);
-    expect(paradas.find(p => p.parada === "Mal→Loja")?.normal).toBe(2.0);
-    expect(paradas.find(p => p.parada === "Vilc→Loja")?.normal).toBe(2.5);
-    expect(paradas.find(p => p.parada === "Vilc→S.Pedro")?.normal).toBe(0.75);
-    expect(paradas.find(p => p.parada === "Mal→Peña")?.normal).toBe(0.75);
+    expect(paradas.find(p => p.parada === "Masan→Vilc")?.normal).toBe(1.0);
+    expect(paradas.find(p => p.parada === "Masan→Mal")?.normal).toBe(2.0);
+    expect(paradas.find(p => p.parada === "Suro→Vilc")?.normal).toBe(1.6);
+    expect(paradas.find(p => p.parada === "Suro→Mal")?.normal).toBe(2.0);
+    expect(paradas.find(p => p.parada === "Suro→Loja")?.normal).toBe(3.25);
+    expect(paradas.find(p => p.parada === "Masan→Loja")?.normal).toBe(3.0);
   });
 
   test("preserva paradas directas de vuelta y tarifas de ida sin regresiones", () => {

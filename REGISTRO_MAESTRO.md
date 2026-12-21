@@ -7374,3 +7374,26 @@ Previo a cualquier modificación de código o esquema, se generó y verificó un
   - **Grupo D en `Yangana → Loja`:** revisar y definir en sentido **de regreso** (ej. `Suro→Vilc`, `Masan→Vilc`, `Yangana→Vilc`, `Suro→Mal`, etc.) en lugar de las claves de ida (`Vilc→Suro`, `Mal→Suro`, etc.).
   - **`Mal→LaPeña` → `Mal→Peña`** en `RUTA_PARADAS["Loja - Vilcabamba"].vuelta` y `RUTA_PARADAS["Loja - La Elvira"].vuelta` (también salen en `$0.00`).
   - **Hallazgos secundarios de Arqueo Ciego** listados arriba (`RecordDetail.tsx`, fallback en `ArqueoGeneralScreen.tsx`, guardia de rol en `ventas_review`, y limpieza de `CloseFrequencyScreen.tsx`).
+
+---
+
+### 🔧 54. Intermedios Grupo D en Sentido de Regreso para Yangana → Loja (v3.61.96)
+
+* **Fecha:** 2026-12-21
+* **Estado:** 🟢 **IMPLEMENTADO, PROBADO Y DESPLEGADO EN `main` Y `staging`**
+* **Decisiones Confirmadas por el Usuario:**
+  - Tarifas oficiales confirmadas para el ramal de Yangana en sentido **de regreso** (`Yangana → Suro → Masanamaca → Vilcabamba → Malacatos → Loja`):
+    - `Suro→Vilc`: **$1.60 / $0.80** (morado)
+    - `Masan→Vilc`: **$1.00 / $0.50** (morado — aclarado frente a `$1.10` que figuraba en `preciosVueltaYangana`)
+    - `Suro→Mal`: **$2.00 / $1.00** (naranja)
+    - `Masan→Mal`: **$2.00 / $1.00** (naranja — aclarado frente a `$1.60` que figuraba en `preciosVueltaYangana`)
+    - `Suro→Loja`: **$3.25 / $1.65** (amarillo)
+    - `Masan→Loja`: **$3.00 / $1.50** (amarillo)
+  - Las 6 claves antiguas de ida en `preciosVueltaYangana` (`Mal→Masan`, `Mal→Suro`, `Mal→Yangana`, `Vilc→Masan`, `Vilc→Suro`, `Vilc→Yangana`) se mantienen sin mostrarse en `vuelta` para no alterar históricos ni la ruta de `ida`.
+* **Cambios Aplicados (`v3.61.96`):**
+  1. `src/lib/tarifas-data.ts`: agregadas las 6 claves de regreso en `preciosVueltaYangana` y listadas como Grupo D en `RUTA_PARADAS["Loja - Yangana"].vuelta` (**54 intermedios activos A+B+C+D**, todos `> $0.00`).
+  2. `tests/tarifas-yangana-vuelta.test.ts`: ampliada para verificar los **54 intermedios A+B+C+D**, sus precios exactos y los colores del Grupo D.
+  3. Versionado actualizado a `v3.61.96` (`package.json`, `HomeScreenVT.tsx`, `public/sw.js` → `rutago-v3.7`).
+* **Pendientes Registrados para Continuidad:**
+  - `Mal→LaPeña` → `Mal→Peña` en `RUTA_PARADAS["Loja - Vilcabamba"].vuelta` y `RUTA_PARADAS["Loja - La Elvira"].vuelta`.
+  - Hallazgos secundarios de Arqueo Ciego registrados en §53 (`RecordDetail.tsx`, fallback en `ArqueoGeneralScreen.tsx`, guardia de rol en `ventas_review`, y limpieza de `CloseFrequencyScreen.tsx`).

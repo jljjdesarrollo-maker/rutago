@@ -482,6 +482,13 @@ const preciosVueltaYangana: Record<string, { normal: number; media: number }> = 
   'Vilc→Masan': { normal: 1.10, media: 0.55 },
   'Vilc→Suro': { normal: 1.60, media: 0.80 },
   'Vilc→Yangana': { normal: 2.00, media: 1.00 },
+  // Intermedios Yangana VUELTA en sentido de regreso (Grupo D: Suro/Masanamaca hacia adelante)
+  'Suro→Vilc': { normal: 1.60, media: 0.80 },
+  'Masan→Vilc': { normal: 1.00, media: 0.50 },
+  'Suro→Mal': { normal: 2.00, media: 1.00 },
+  'Masan→Mal': { normal: 2.00, media: 1.00 },
+  'Suro→Loja': { normal: 3.25, media: 1.65 },
+  'Masan→Loja': { normal: 3.00, media: 1.50 },
 };
 
 // ─── Precios VUELTA específicos: VILCABAMBA → LOJA ───
@@ -728,6 +735,9 @@ export const RUTA_PARADAS: Record<string, { ida: string[]; vuelta: string[] }> =
           'Nango→Loja', 'Chorri→Loja', 'Land→Loja', 'Peña→Loja',
           'Mal→Loja', 'Taxich→Loja', 'Cavian→Loja', 'Carar→Loja',
           'S.Pedro→Loja', 'Vilc→Loja',
+          // Intermedios ramal Yangana en sentido de regreso (Grupo D)
+          'Suro→Vilc', 'Masan→Vilc', 'Suro→Mal', 'Masan→Mal',
+          'Suro→Loja', 'Masan→Loja',
     ],
   },
 };
